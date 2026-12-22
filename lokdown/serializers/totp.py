@@ -31,3 +31,7 @@ class TwoFactorSetupCompleteResponseSerializer(serializers.Serializer):
 
 class ErrorResponseSerializer(serializers.Serializer):
     error = serializers.CharField()
+
+
+class ErrorCodeResponseSerializer(ErrorResponseSerializer):
+    code = serializers.CharField(help_text="Machine-readable reason, such as `verification_required`.")

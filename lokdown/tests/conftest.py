@@ -5,8 +5,8 @@ from django.core.cache import cache
 from django.utils import timezone
 from datetime import timedelta
 from rest_framework.test import APIClient
-from rest_framework_simplejwt.tokens import RefreshToken
 
+from lokdown.helpers.auth_flow_helper import build_jwt_token_payload
 from lokdown.helpers.backup_codes_helper import store_backup_codes
 from lokdown.helpers.totp_helper import get_or_create_totp, write_stored_secret
 from lokdown.models import LoginSession, PasskeyCredential
@@ -105,14 +105,12 @@ def api_client():
 @pytest.fixture
 def auth_client(user):
     client = APIClient()
-    token = RefreshToken.for_user(user)
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {build_jwt_token_payload(user)['access_token']}")
     return client
 
 
 @pytest.fixture
 def auth_client_totp(user_with_totp):
     client = APIClient()
-    token = RefreshToken.for_user(user_with_totp)
-    client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {build_jwt_token_payload(user_with_totp)['access_token']}")
     return client

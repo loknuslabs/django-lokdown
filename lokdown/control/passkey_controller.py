@@ -13,7 +13,9 @@ from lokdown.helpers.auth_flow_helper import (
     validate_login_session,
     validate_session_data,
 )
-from lokdown.helpers.twofa_helper import handle_2fa_error
+from lokdown.helpers.fresh_check_helper import require_fresh_check
+from lokdown.helpers.twofa_helper import handle_2fa_error, is_2fa_enabled
+from lokdown.helpers.user_session_helper import get_current_session, handle_credential_change
 from lokdown.serializers import (
     AdminPasskeyAuthOptionsResponseSerializer,
     ErrorResponseSerializer,
@@ -48,6 +50,9 @@ def _passkey_disabled_response():
 def setup_passkey(request):
     if not passkey_enabled():
         return _passkey_disabled_response()
+    error_response = require_fresh_check(request, consume=False)
+    if error_response:
+        return error_response
     result = begin_passkey_registration(request.user, request)
     if isinstance(result, Response):
         return result
@@ -74,6 +79,10 @@ def verify_passkey_setup(request):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     data = serializer.validated_data
+    # Completing setup clears the check, so a mistyped code can be corrected.
+    error_response = require_fresh_check(request, consume=False)
+    if error_response:
+        return error_response
     try:
         ok, error = complete_passkey_registration(
             request.user,
@@ -148,12 +157,18 @@ def remove_passkey_credential(request):
             ErrorResponseSerializer({"error": "credential_id parameter required"}).data,
             status=status.HTTP_400_BAD_REQUEST,
         )
-    deleted, _ = request.user.passkey_credentials.filter(credential_id=credential_id).delete()
-    if not deleted:
+    credentials = request.user.passkey_credentials.filter(credential_id=credential_id)
+    if not credentials.exists():
         return Response(
             ErrorResponseSerializer({"error": "Credential not found"}).data,
             status=status.HTTP_400_BAD_REQUEST,
         )
+    error_response = require_fresh_check(request)
+    if error_response:
+        return error_response
+    credentials.delete()
+    if not is_2fa_enabled(request.user):
+        handle_credential_change(request.user, keep=get_current_session(request))
     return Response(MessageResponseSerializer({"message": "Passkey credential removed"}).data)
 
 

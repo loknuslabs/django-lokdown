@@ -17,6 +17,7 @@ from lokdown.admin_auth import (
     admin_2fa_verify_totp_setup,
     admin_2fa_verify_view,
     admin_current_user_backup_codes,
+    admin_current_user_confirm,
     admin_current_user_passkey_setup,
     admin_current_user_totp_setup,
     admin_login_view,
@@ -25,8 +26,11 @@ from lokdown.control import api_key_controller
 from lokdown.control import auth_controller
 from lokdown.control import socialauth_controller
 from lokdown.control import backup_code_controller
+from lokdown.control import device_approval_controller
+from lokdown.control import fresh_check_controller
 from lokdown.control import passkey_controller
 from lokdown.control import token_controller
+from lokdown.control import session_controller
 from lokdown.control import totp_controller
 from lokdown.control import twofa_controller
 from lokdown.control.token_controller import CustomTokenObtainPairView, TaggedTokenRefreshView
@@ -44,6 +48,7 @@ def redirect_usertwofactorauth(request):
 def _current_user_setup_urls():
     """URLs for authenticated staff configuring their own 2FA in admin."""
     return [
+        path("current-user/confirm/", admin_current_user_confirm, name="admin_current_user_confirm"),
         path(
             "current-user/totp-setup/",
             admin_current_user_totp_setup,
@@ -208,6 +213,26 @@ urlpatterns = [
         passkey_controller.admin_2fa_auth_options,
         name="admin_2fa_auth_options",
     ),
+    path("auth/confirm", fresh_check_controller.confirm_identity, name="confirm_identity"),
+    path("auth/confirm/passkey", fresh_check_controller.confirm_passkey_options, name="confirm_passkey_options"),
+    path("auth/sessions", session_controller.list_sessions, name="list_sessions"),
+    path("auth/sessions/count", session_controller.session_count, name="session_count"),
+    path("auth/sessions/revoke-others", session_controller.revoke_other_sessions, name="revoke_other_sessions"),
+    path("auth/sessions/<uuid:session_id>", session_controller.revoke_one_session, name="revoke_session"),
+    path(
+        "auth/remembered-devices/<int:device_id>",
+        session_controller.forget_remembered_device,
+        name="forget_remembered_device",
+    ),
+    path("auth/device/start", device_approval_controller.start, name="device_approval_start"),
+    path("auth/device/status", device_approval_controller.check_status, name="device_approval_status"),
+    path("auth/device/lookup", device_approval_controller.lookup, name="device_approval_lookup"),
+    path(
+        "auth/device/<uuid:request_id>/approve",
+        device_approval_controller.approve,
+        name="device_approval_approve",
+    ),
+    path("auth/device/<uuid:request_id>/deny", device_approval_controller.deny, name="device_approval_deny"),
     path("auth/api-keys", api_key_controller.manage_api_keys, name="manage_api_keys"),
     path("auth/api-keys/<int:key_id>", api_key_controller.revoke_api_key, name="revoke_api_key"),
 ]

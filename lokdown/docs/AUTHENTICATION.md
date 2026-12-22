@@ -53,6 +53,10 @@ Pending logins (password OK, 2FA not yet done) use a `LoginSession` row:
 
 Sessions are single-use for token completion: once `is_authenticated` is true, verification endpoints reject the session.
 
+### UserSession
+
+`LoginSession` covers only the pending sign-in step. Every completed sign-in also creates a `UserSession`, whose id is stored in the JWTs as the `sid` claim. Revoking it blocks refresh and, with `LokdownJWTAuthentication`, access. See [Sessions and devices](../README.md#sessions-and-devices) for listing, revoking, remembered devices, device approval, and fresh checks.
+
 ### Two login stacks (same logic, different response keys)
 
 | Stack | Step 1 | Step 2 (verify) | Step 2 (staff first login) | Token JSON keys |
@@ -156,7 +160,7 @@ LOKDOWN_API_KEY_AUTH_SCHEME = "Api-Key"
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "lokdown.authentication.LokdownJWTAuthentication",
         "lokdown.authentication.LokdownApiKeyAuthentication",  # optional; only when API keys enabled
     ],
 }
@@ -1126,7 +1130,7 @@ The credential is saved after verification. Backup codes are **not** generated f
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | GET | `/api/auth/2fa/passkey/credentials` | Yes | List credentials |
-| DELETE | `/api/auth/2fa/passkey/remove?credential_id=...` | Yes | Remove one credential |
+| DELETE | `/api/auth/2fa/passkey/remove?credential_id=...` | Yes | Remove one credential (needs `auth/confirm` first) |
 
 ---
 
@@ -1156,7 +1160,7 @@ POST /api/auth/2fa/disable
 Authorization: Bearer <access_token>
 ```
 
-Clears TOTP secret, deletes all passkeys, and empties backup codes.
+Clears TOTP secret, deletes all passkeys, empties backup codes, forgets remembered devices, and signs out every other session. Call `POST /api/auth/confirm` first, or this returns `403` with `"code": "verification_required"`.
 
 ---
 
@@ -1184,7 +1188,7 @@ LOKDOWN_API_KEY_ALLOW_INDEFINITE = True   # False → every create must include 
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "lokdown.authentication.LokdownJWTAuthentication",
         "lokdown.authentication.LokdownApiKeyAuthentication",
     ],
 }
@@ -1368,10 +1372,22 @@ Base path assumes `path("api/", include("lokdown.urls"))`.
 | POST | `auth/2fa/passkey/verify` | Yes | Complete passkey registration |
 | POST | `auth/2fa/passkey/options` | No | Passkey auth options (login session) |
 | GET | `auth/2fa/passkey/credentials` | Yes | List passkeys |
-| DELETE | `auth/2fa/passkey/remove` | Yes | Remove passkey (`?credential_id=`) |
+| DELETE | `auth/2fa/passkey/remove` | Yes | Remove passkey (`?credential_id=`; needs `auth/confirm` first) |
 | POST | `auth/2fa/verify/backup` | No | Login with backup code + tokens |
 | GET | `auth/2fa/status` | Yes | 2FA status |
-| POST | `auth/2fa/disable` | Yes | Remove all 2FA |
+| POST | `auth/2fa/disable` | Yes | Remove all 2FA (needs `auth/confirm` first) |
+| POST | `auth/confirm` | Yes | Confirm identity before a security change |
+| POST | `auth/confirm/passkey` | Yes | Passkey challenge for `auth/confirm` |
+| GET | `auth/sessions` | Yes | List sessions and remembered devices |
+| GET | `auth/sessions/count` | Yes | Active session count |
+| DELETE | `auth/sessions/<id>` | Yes | Sign out one session |
+| POST | `auth/sessions/revoke-others` | Yes | Sign out all other sessions |
+| DELETE | `auth/remembered-devices/<id>` | Yes | Forget a remembered device |
+| POST | `auth/device/start` | No | New device: get a code |
+| POST | `auth/device/status` | No | New device: check for approval, collect tokens (`device_secret`) |
+| POST | `auth/device/lookup` | Yes | Signed-in device: open a request by code |
+| POST | `auth/device/<id>/approve` | Yes | Approve with `match_number` |
+| POST | `auth/device/<id>/deny` | Yes | Deny |
 
 ### User API keys
 

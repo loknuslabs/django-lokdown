@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from lokdown.helpers.auth_flow_helper import complete_login_with_tokens, verify_second_factor
+from lokdown.helpers.remember_device_helper import respond_with_remembered_device
 from lokdown.serializers import (
     BackupCodeVerifyRequestSerializer,
     BackupCodeVerifyResponseSerializer,
@@ -39,5 +40,8 @@ def verify_backup_code_endpoint(request):
         request,
         key_style="rest",
         message="Backup code verified successfully",
+        remember=data["remember_device"],
     )
-    return Response(BackupCodeVerifyResponseSerializer(payload).data)
+    return respond_with_remembered_device(
+        BackupCodeVerifyResponseSerializer, payload, transport=data["remember_device_transport"]
+    )

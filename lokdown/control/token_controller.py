@@ -1,8 +1,11 @@
+from typing import Any
+
 from django.contrib.auth import authenticate
 from rest_framework import status, serializers
 from rest_framework.response import Response
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from lokdown.helpers.auth_flow_helper import (
@@ -11,19 +14,42 @@ from lokdown.helpers.auth_flow_helper import (
     login_requires_2fa_step,
     verify_second_factor,
 )
+from lokdown.helpers.remember_device_helper import find_remembered_device, respond_with_remembered_device
+from lokdown.helpers.user_session_helper import SESSION_CLAIM, bind_to_new_session, extend_session, session_for_refresh
 from lokdown.serializers import (
     SimpleJwtTokenPairResponseSerializer,
     TokenVerify2FARequestSerializer,
 )
 
 
+class SessionTokenRefreshSerializer(TokenRefreshSerializer):
+    """Refresh only while the token's session is active, and keep the session's expiry in step."""
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, str]:
+        refresh = RefreshToken(attrs["refresh"])
+        adopting = SESSION_CLAIM not in refresh
+        session = session_for_refresh(refresh, self.context.get("request"))
+        refresh[SESSION_CLAIM] = str(session.pk)
+
+        data = super().validate({**attrs, "refresh": str(refresh)})
+        if adopting:
+            # Without rotation the client would otherwise keep its old, untracked token.
+            data.setdefault("refresh", str(refresh))
+        latest: Any = data.get("refresh", str(refresh))
+        extend_session(session, RefreshToken(latest, verify=False))
+        return data
+
+
 @extend_schema(
     tags=["Authentication"],
     summary="Refresh JWT token",
-    description="Takes a valid refresh token and returns a new access token.",
+    description=(
+        "Takes a valid refresh token and returns a new access token. Fails with 401 once the "
+        "token's session has been revoked. When the response includes `refresh`, replace the stored one."
+    ),
 )
 class TaggedTokenRefreshView(TokenRefreshView):
-    pass
+    serializer_class = SessionTokenRefreshSerializer
 
 
 def _flatten_validation_detail(detail):
@@ -38,6 +64,7 @@ def _flatten_validation_detail(detail):
         "backup_codes_available",
         "totp_available",
         "passkey_available",
+        "remember_device_available",
     }
     flat = {}
     for key, value in detail.items():
@@ -59,8 +86,12 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         if not user:
             raise serializers.ValidationError("Invalid credentials")
 
+        request = self.context["request"]
+        remembered_device = None
         if login_requires_2fa_step(user):
-            request = self.context["request"]
+            remembered_device = find_remembered_device(user, request)
+
+        if login_requires_2fa_step(user) and not remembered_device:
             try:
                 payload = initiate_password_login(user, request)
             except RuntimeError:
@@ -68,7 +99,10 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             message = "2FA setup required" if payload.get("requires_2fa_setup") else "2FA verification required"
             raise serializers.ValidationError({**payload, "message": message})
 
-        return super().validate(attrs)
+        data = super().validate(attrs)
+        refresh = RefreshToken(data["refresh"])
+        bind_to_new_session(refresh, user, request, remembered_device=remembered_device)
+        return {**data, "refresh": str(refresh), "access": str(refresh.access_token)}
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -121,5 +155,7 @@ class TokenVerify2FAView(TokenObtainPairView):
         if isinstance(result, Response):
             return result
 
-        payload = complete_login_with_tokens(result, request, key_style="simplejwt")
-        return Response(SimpleJwtTokenPairResponseSerializer(payload).data)
+        payload = complete_login_with_tokens(result, request, key_style="simplejwt", remember=data["remember_device"])
+        return respond_with_remembered_device(
+            SimpleJwtTokenPairResponseSerializer, payload, transport=data["remember_device_transport"]
+        )

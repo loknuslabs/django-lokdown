@@ -1,5 +1,8 @@
-from django.db import models
+import uuid
+
 from django.contrib.auth.models import User
+from django.db import models
+from django.utils import timezone
 
 
 class UserTimeBasedOneTimePasswords(models.Model):
@@ -117,4 +120,141 @@ class FailedBackupCodeAttempt(models.Model):
     class Meta:
         verbose_name = "Failed Backup Code Attempt"
         verbose_name_plural = "Failed Backup Code Attempts"
+        ordering = ["-created_at"]
+
+
+class RememberedDevice(models.Model):
+    """A device that may skip the two-factor step at password sign-in. Only a hash of its token is stored."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="remembered_devices")
+    token_hash = models.CharField(max_length=64, unique=True)
+    device_name = models.CharField(max_length=100, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"{self.device_name or 'Device'} remembered for {self.user.username}"
+
+    class Meta:
+        verbose_name = "Remembered Device"
+        verbose_name_plural = "Remembered Devices"
+        ordering = ["-created_at"]
+
+
+class UserSession(models.Model):
+    """
+    One signed-in session on one device.
+
+    ``LoginSession`` only covers the pending sign-in step; this record lives as long as the sign-in does.
+    """
+
+    class Kind(models.TextChoices):
+        API = "api", "API"
+        ADMIN = "admin", "Django admin"
+        BROWSER = "browser", "Browser"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="user_sessions")
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.API)
+    device_name = models.CharField(max_length=100, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    # When the latest tokens expire. Null without tokens: the Django session store decides.
+    expires_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    # Last fresh identity check; consumed by the security change it allows.
+    verified_at = models.DateTimeField(null=True, blank=True)
+    # Django session deleted when this session is revoked.
+    django_session_key = models.CharField(max_length=40, blank=True, db_index=True)
+    # Refresh token issued before session tracking that this session was created from.
+    adopted_jti = models.CharField(max_length=255, null=True, blank=True, unique=True)
+    remembered_device = models.ForeignKey(
+        RememberedDevice, on_delete=models.SET_NULL, null=True, blank=True, related_name="sessions"
+    )
+
+    def __str__(self):
+        return f"{self.device_name or 'Session'} ({self.kind}) for {self.user.username}"
+
+    class Meta:
+        verbose_name = "User Session"
+        verbose_name_plural = "User Sessions"
+        ordering = ["-last_seen_at"]
+
+
+class UserTokenCutoff(models.Model):
+    """Tokens without a session record are refused when issued at or before this time."""
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="token_cutoff")
+    valid_after = models.DateTimeField()
+
+    def __str__(self):
+        return f"Token cutoff for {self.user.username}"
+
+    class Meta:
+        verbose_name = "User Token Cutoff"
+        verbose_name_plural = "User Token Cutoffs"
+
+
+class DeviceApprovalRequest(models.Model):
+    """A new device waiting to be approved from a signed-in one. Code and secret are stored only as hashes."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Waiting for a signed-in device"
+        CLAIMED = "claimed", "Waiting for approval"
+        APPROVED = "approved", "Approved"
+        DENIED = "denied", "Denied"
+        COLLECTED = "collected", "Signed in"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    code_hash = models.CharField(max_length=64, unique=True)
+    secret_hash = models.CharField(max_length=64, unique=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    # Set when a signed-in user opens the request; nobody else can act on it afterwards.
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, null=True, blank=True, related_name="device_approval_requests"
+    )
+    approved_by = models.ForeignKey(UserSession, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    match_number = models.CharField(max_length=2, blank=True)
+    device_name = models.CharField(max_length=100, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+
+    def __str__(self):
+        return f"Device approval request {self.id} ({self.status})"
+
+    class Meta:
+        verbose_name = "Device Approval Request"
+        verbose_name_plural = "Device Approval Requests"
+        ordering = ["-created_at"]
+
+
+class SecurityEvent(models.Model):
+    """Audit log of device approval decisions."""
+
+    class Event(models.TextChoices):
+        DEVICE_APPROVED = "device_approved", "Device approved"
+        DEVICE_DENIED = "device_denied", "Device denied"
+        DEVICE_NUMBER_MISMATCH = "device_number_mismatch", "Device denied: wrong number"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="security_events")
+    event = models.CharField(max_length=40, choices=Event.choices)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.TextField(blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.event} for {self.user.username} at {self.created_at}"
+
+    class Meta:
+        verbose_name = "Security Event"
+        verbose_name_plural = "Security Events"
         ordering = ["-created_at"]

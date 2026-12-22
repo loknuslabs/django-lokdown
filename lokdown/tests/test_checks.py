@@ -113,3 +113,27 @@ class TestAdmin2faFeaturesCheck:
     def test_registered_with_run_checks(self):
         results = run_checks()
         assert any(result.id == ADMIN_2FA_FEATURES_CHECK_ID for result in results)
+
+
+class TestSessionChecks:
+    def test_plain_jwt_authentication_warns(self):
+        from lokdown.checks import check_session_authentication
+
+        classes = ["rest_framework_simplejwt.authentication.JWTAuthentication"]
+        with override_settings(REST_FRAMEWORK={"DEFAULT_AUTHENTICATION_CLASSES": classes}):
+            assert [w.id for w in check_session_authentication(None)] == ["lokdown.W007"]
+        assert check_session_authentication(None) == []
+
+    def test_signed_cookie_sessions_warn(self):
+        from lokdown.checks import check_session_engine
+
+        with override_settings(SESSION_ENGINE="django.contrib.sessions.backends.signed_cookies"):
+            assert [w.id for w in check_session_engine(None)] == ["lokdown.W008"]
+        assert check_session_engine(None) == []
+
+    def test_missing_session_middleware_warns(self):
+        from lokdown.checks import check_session_middleware
+
+        with override_settings(MIDDLEWARE=["django.contrib.auth.middleware.AuthenticationMiddleware"]):
+            assert [w.id for w in check_session_middleware(None)] == ["lokdown.W009"]
+        assert check_session_middleware(None) == []

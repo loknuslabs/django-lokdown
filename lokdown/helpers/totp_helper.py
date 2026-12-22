@@ -55,8 +55,13 @@ def generate_totp_qr_code(secret, user):
     totp = pyotp.TOTP(secret)
     provisioning_uri = totp.provisioning_uri(name=user.email or user.username, issuer_name=settings.WEBAUTHN_RP_NAME)
 
+    return render_qr_code(provisioning_uri)
+
+
+def render_qr_code(data: str) -> str:
+    """Render ``data`` as a base64-encoded PNG QR code."""
     qr = qrcode.QRCode(version=1, box_size=10, border=5)
-    qr.add_data(provisioning_uri)
+    qr.add_data(data)
     qr.make(fit=True)
     img = qr.make_image(fill_color="black", back_color="white")
 

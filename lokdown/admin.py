@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db.models import Q
 from django.contrib.admin import SimpleListFilter
 from django.shortcuts import redirect
@@ -11,12 +11,18 @@ from lokdown.helpers.auth_flow_helper import disable_user_2fa
 from lokdown.helpers.backup_codes_helper import generate_backup_codes, store_backup_codes
 from lokdown.helpers.passkey_helper import has_passkey_enabled
 from lokdown.helpers.totp_helper import has_totp_enabled
+from lokdown.helpers.twofa_helper import is_2fa_enabled
+from lokdown.helpers.user_session_helper import handle_credential_change, revoke_session
 from lokdown.models import (
     BackupCodes,
+    DeviceApprovalRequest,
     FailedBackupCodeAttempt,
     LoginSession,
     PasskeyCredential,
+    RememberedDevice,
+    SecurityEvent,
     UserApiKey,
+    UserSession,
     UserTimeBasedOneTimePasswords,
 )
 
@@ -56,8 +62,23 @@ class TotpStatusFilter(SimpleListFilter):
         return queryset
 
 
+class TwoFactorMethodAdmin(admin.ModelAdmin):
+    """Deleting a user's last method is a two-factor reset, so it signs them out like one."""
+
+    def delete_model(self, request, obj):
+        self.delete_queryset(request, self.model.objects.filter(pk=obj.pk))
+
+    def delete_queryset(self, request, queryset):
+        protected = {row.user for row in queryset.select_related("user") if is_2fa_enabled(row.user)}
+        super().delete_queryset(request, queryset)
+        for user in protected:
+            user.refresh_from_db()  # drops the cached method that was just deleted
+            if not is_2fa_enabled(user):
+                handle_credential_change(user)
+
+
 @admin.register(UserTimeBasedOneTimePasswords)
-class UserTimeBasedOneTimePasswordsAdmin(admin.ModelAdmin):
+class UserTimeBasedOneTimePasswordsAdmin(TwoFactorMethodAdmin):
     list_display = ("user", "totp_status", "created_at", "updated_at", "last_used")
     list_filter = (TotpStatusFilter, "created_at", "updated_at")
     search_fields = ("user__username", "user__email", "user__first_name", "user__last_name")
@@ -105,7 +126,7 @@ class UserTimeBasedOneTimePasswordsAdmin(admin.ModelAdmin):
 
 
 @admin.register(PasskeyCredential)
-class PasskeyCredentialAdmin(admin.ModelAdmin):
+class PasskeyCredentialAdmin(TwoFactorMethodAdmin):
     list_display = (
         "user",
         "credential_id_short",
@@ -357,3 +378,85 @@ class UserApiKeyAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+
+class ReadOnlyAdmin(admin.ModelAdmin):
+    """Records written by lokdown. Staff can view them but not add or edit them."""
+
+    list_select_related = ("user",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+
+class UndeletableAdmin(ReadOnlyAdmin):
+    """
+    Records staff cannot delete here, only together with their user.
+
+    Delete permission itself stays on, because Django checks it for every record a user deletion removes.
+    """
+
+    delete_refused_message = ""
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        return super().change_view(request, object_id, form_url, {**(extra_context or {}), "show_delete": False})
+
+    def delete_view(self, request, object_id, extra_context=None):
+        self.message_user(request, self.delete_refused_message, messages.ERROR)
+        return redirect(f"admin:lokdown_{self.opts.model_name}_changelist")
+
+
+@admin.register(UserSession)
+class UserSessionAdmin(UndeletableAdmin):
+    # Without its record, a token adopted during the upgrade could be adopted again after sign-out.
+    list_display = ("user", "kind", "device_name", "ip_address", "created_at", "last_seen_at", "revoked_at")
+    list_filter = ("kind", RecentActivityFilter, "revoked_at")
+    search_fields = ("user__username", "user__email", "device_name", "ip_address")
+    exclude = ("django_session_key", "adopted_jti")
+    actions = ["revoke_selected_sessions"]
+
+    @admin.action(description="Sign out selected sessions")
+    def revoke_selected_sessions(self, request, queryset):
+        count = sum(revoke_session(session.user, session.pk) for session in queryset.select_related("user"))
+        self.message_user(request, f"Signed out {count} session(s).")
+
+    delete_refused_message = "Use “Sign out selected sessions” instead of deleting."
+
+
+@admin.register(RememberedDevice)
+class RememberedDeviceAdmin(ReadOnlyAdmin):
+    list_display = ("user", "device_name", "ip_address", "created_at", "last_used_at", "expires_at", "revoked_at")
+    list_filter = (RecentActivityFilter, "revoked_at")
+    search_fields = ("user__username", "user__email", "device_name", "ip_address")
+    exclude = ("token_hash",)
+    actions = ["forget_selected_devices"]
+
+    @admin.action(description="Forget selected devices")
+    def forget_selected_devices(self, request, queryset):
+        count = queryset.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
+        self.message_user(request, f"Forgot {count} device(s).")
+
+
+@admin.register(DeviceApprovalRequest)
+class DeviceApprovalRequestAdmin(ReadOnlyAdmin):
+    list_display = ("id", "user", "status", "device_name", "ip_address", "created_at", "expires_at")
+    list_filter = ("status", RecentActivityFilter)
+    search_fields = ("user__username", "user__email", "device_name", "ip_address")
+    exclude = ("code_hash", "secret_hash", "match_number")
+
+
+@admin.register(SecurityEvent)
+class SecurityEventAdmin(UndeletableAdmin):
+    list_display = ("created_at", "user", "event", "ip_address")
+    list_filter = ("event", RecentActivityFilter)
+    search_fields = ("user__username", "user__email", "ip_address")
+
+    delete_refused_message = "Security events are an audit log and cannot be deleted."

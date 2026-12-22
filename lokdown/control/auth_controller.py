@@ -18,6 +18,7 @@ from lokdown.helpers.auth_flow_helper import (
 )
 from lokdown.helpers.feature_settings_helper import passkey_enabled, totp_enabled
 from lokdown.helpers.rate_limit_helper import check_login_init_rate_limit
+from lokdown.helpers.remember_device_helper import respond_with_remembered_device
 from lokdown.serializers import (
     LoginInitRequestSerializer,
     LoginSessionRequestSerializer,
@@ -104,8 +105,10 @@ def login_verify(request):
     if isinstance(result, Response):
         return result
 
-    payload = complete_login_with_tokens(result, request, key_style="rest")
-    return Response(TokenPairResponseSerializer(payload).data)
+    payload = complete_login_with_tokens(result, request, key_style="rest", remember=data["remember_device"])
+    return respond_with_remembered_device(
+        TokenPairResponseSerializer, payload, transport=data["remember_device_transport"]
+    )
 
 
 @extend_schema(

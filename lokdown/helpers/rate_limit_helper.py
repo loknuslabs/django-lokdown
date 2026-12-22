@@ -52,6 +52,19 @@ def check_dual_auth_rate_limit(request, *, group: str, username: str, setting_na
     return None
 
 
+def check_device_approval_rate_limit(request, *, action: str) -> Response | None:
+    """Rate limit creating (``start``) and entering (``lookup``) codes, by IP and by signed-in user."""
+    rate = getattr(settings, "LOKDOWN_DEVICE_APPROVAL_RATE_LIMIT", "10/m")
+    keys = {"ip": "ip"}
+    if request.user.is_authenticated:
+        keys["user"] = _username_rate_limit_key(request.user.get_username())
+    for name, key in keys.items():
+        group = f"device_approval_{action}_{name}"
+        if is_ratelimited(request, group=group, key=key, rate=rate, method="POST", increment=True):
+            return auth_rate_limit_response()
+    return None
+
+
 def check_login_init_rate_limit(request, username: str) -> Response | None:
     return check_dual_auth_rate_limit(
         request,

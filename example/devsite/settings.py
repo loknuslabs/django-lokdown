@@ -5,7 +5,7 @@ from django.core.management.utils import get_random_secret_key
 import os
 from datetime import timedelta
 
-VERSION = "1.4.3"
+VERSION = "2.0.0"
 
 # example/ directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -98,6 +98,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "lokdown.middleware.UserSessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     *get_lokdown_socialauth_middleware(),
@@ -205,7 +206,7 @@ REST_FRAMEWORK = {
         "user": "1000/hour",
     },
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "lokdown.authentication.LokdownJWTAuthentication",
         "lokdown.authentication.LokdownApiKeyAuthentication",
     ],
 }
@@ -215,6 +216,9 @@ LOKDOWN_TOTP_ENABLED = os.environ.get("LOKDOWN_TOTP_ENABLED", "true").lower() ==
 LOKDOWN_PASSKEY_ENABLED = os.environ.get("LOKDOWN_PASSKEY_ENABLED", "true").lower() == "true"
 LOKDOWN_SOCIALAUTH_ENABLED = os.environ.get("LOKDOWN_SOCIALAUTH_ENABLED", "true").lower() == "true"
 LOKDOWN_API_KEYS_ENABLED = os.environ.get("LOKDOWN_API_KEYS_ENABLED", "true").lower() == "true"
+LOKDOWN_DEVICE_APPROVAL_ENABLED = os.environ.get("LOKDOWN_DEVICE_APPROVAL_ENABLED", "true").lower() == "true"
+LOKDOWN_DEVICE_APPROVAL_URL = os.environ.get("LOKDOWN_DEVICE_APPROVAL_URL", "")
+LOKDOWN_REMEMBER_DEVICE_DAYS = int(os.environ.get("LOKDOWN_REMEMBER_DEVICE_DAYS", "30"))
 LOKDOWN_API_KEY_MAX_LIFESPAN_DAYS = int(os.environ.get("LOKDOWN_API_KEY_MAX_LIFESPAN_DAYS", "365"))
 LOKDOWN_API_KEY_ALLOW_INDEFINITE = os.environ.get("LOKDOWN_API_KEY_ALLOW_INDEFINITE", "true").lower() == "true"
 

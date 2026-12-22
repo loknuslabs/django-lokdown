@@ -2,11 +2,15 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 from datetime import timedelta
 from django.db import models
+from lokdown.helpers.user_session_helper import end_abandoned_browser_sessions
 from lokdown.models import (
     UserTimeBasedOneTimePasswords,
     PasskeyCredential,
     LoginSession,
     FailedBackupCodeAttempt,
+    DeviceApprovalRequest,
+    RememberedDevice,
+    UserSession,
 )
 
 
@@ -167,3 +171,24 @@ class Command(BaseCommand):
         else:
             old_passkeys.delete()
             self.stdout.write(f"  Deleted {passkeys_count} old passkeys")
+
+        # Kept for 30 days after they end, so recent sign-outs stay visible in admin.
+        cutoff = timezone.now() - timedelta(days=30)
+        if not dry_run:
+            end_abandoned_browser_sessions(cutoff)
+        ended = models.Q(revoked_at__lt=cutoff) | models.Q(expires_at__lt=cutoff)
+        # A revoked session is kept until its tokens expire, or an older token could be adopted again.
+        ended_sessions = models.Q(expires_at__lt=cutoff, django_session_key="") | models.Q(
+            models.Q(expires_at__isnull=True) | models.Q(expires_at__lt=cutoff), revoked_at__lt=cutoff
+        )
+        for label, queryset in (
+            ("ended user sessions", UserSession.objects.filter(ended_sessions)),
+            ("ended remembered devices", RememberedDevice.objects.filter(ended)),
+            ("old device approval requests", DeviceApprovalRequest.objects.filter(expires_at__lt=cutoff)),
+        ):
+            count = queryset.count()
+            if dry_run:
+                self.stdout.write(f"  Would delete {count} {label}")
+            else:
+                queryset.delete()
+                self.stdout.write(f"  Deleted {count} {label}")

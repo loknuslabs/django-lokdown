@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from django.conf import settings
+from django.contrib.auth import logout
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework_simplejwt.exceptions import TokenError
 
 from lokdown.helpers.auth_flow_helper import initiate_social_login
 from lokdown.helpers.feature_settings_helper import feature_disabled_message, socialauth_enabled
@@ -49,7 +51,7 @@ def _invalid_callback_url_response() -> Response:
 
 def bridge_oauth_session_to_lokdown(user, request) -> dict:
     """After OAuth Django session exists, return lokdown JWTs (no 2FA step)."""
-    return initiate_social_login(user)
+    return initiate_social_login(user, request)
 
 
 @extend_schema(
@@ -212,6 +214,9 @@ def oauth_callback_bridge(request):
 
     try:
         payload = bridge_oauth_session_to_lokdown(request.user, request)
+    except TokenError as exc:
+        logout(request)
+        return Response({"error": str(exc)}, status=status.HTTP_401_UNAUTHORIZED)
     except RuntimeError:
         return Response(
             {"error": "Failed to issue authentication tokens"},
