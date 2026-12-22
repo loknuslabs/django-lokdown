@@ -17,8 +17,8 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from lokdown.authentication import LokdownJWTAuthentication
 from lokdown.helpers.auth_flow_helper import validate_login_session
 from lokdown.models import LoginSession
 
@@ -73,7 +73,7 @@ def get_optional_authenticated_user(request) -> User | None:
         return cast(User, user)
 
     try:
-        auth_result = JWTAuthentication().authenticate(request)
+        auth_result = LokdownJWTAuthentication().authenticate(request)
     except Exception:
         return None
 

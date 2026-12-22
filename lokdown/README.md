@@ -16,6 +16,7 @@ A reusable Django package providing Two-Factor Authentication (2FA) with TOTP, W
 - [Configuration](#configuration)
 - [API reference](#api-reference)
 - [Password login and 2FA](#password-login-and-2fa)
+- [Sessions and devices](#sessions-and-devices)
 - [User API keys](#user-api-keys)
 - [Social login (OAuth)](#social-login-oauth)
 - [Local development (example project)](#local-development-example-project)
@@ -50,6 +51,9 @@ Lokdown works **without** allauth in `INSTALLED_APPS`; `python manage.py check` 
 - **Backup Codes**: One-time use backup codes for account recovery
 - **Rate Limiting**: Strict rate limiting for backup codes and failed attempts
 - **JWT APIs**: Password login, 2FA verify, token refresh via DRF
+- **Sessions**: Users see where they are signed in, and signing a device out takes effect at once
+- **Device approval**: Sign in on a new device with a QR or short code approved from a signed-in one
+- **Remembered devices**: Skip only the two-factor step on a trusted device, for a limited number of days
 - **User API keys**: Optional per-user API keys (hashed at rest, shown once) for machine-to-machine auth alongside JWT
 - **Admin Dashboard**: Security monitoring with dark mode support
 - **Admin 2FA**: Streamlined one-click TOTP/passkey setup and verification for staff
@@ -95,18 +99,7 @@ Configure WebAuthn settings (see [Configuration](#configuration)). Optional OAut
 
 ### Requirements
 
-```txt
-Django>=4.2.3
-djangorestframework
-djangorestframework-simplejwt
-django-cors-headers
-drf-spectacular
-django-lokdown
-pyotp
-webauthn
-qrcode
-Pillow
-```
+Python 3.13+ and Django 6.0.11+. Everything else is installed with the package; see `pyproject.toml` for minimum versions.
 
 ---
 
@@ -186,6 +179,7 @@ LOKDOWN_TOTP_ENABLED = True        # TOTP enrollment and login (backup codes on 
 LOKDOWN_PASSKEY_ENABLED = True     # WebAuthn passkey enrollment and login (no backup codes on passkey setup)
 LOKDOWN_API_KEYS_ENABLED = True    # User API key management and DRF authentication
 LOKDOWN_SOCIALAUTH_ENABLED = True  # OAuth / social account login (requires django-allauth)
+LOKDOWN_DEVICE_APPROVAL_ENABLED = True  # sign in on a new device by approving it from another
 LOKDOWN_ALLOW_PUBLIC_REGISTRATION = True  # allow allauth email/OAuth signup (default False)
 ```
 
@@ -226,7 +220,7 @@ Add the authentication class so clients can call your APIs with an API key:
 ```python
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "lokdown.authentication.LokdownJWTAuthentication",
         "lokdown.authentication.LokdownApiKeyAuthentication",
     ],
 }
@@ -257,13 +251,26 @@ Clients send `Authorization: Api-Key lk_<prefix>.<secret>`. Key management endpo
 | `LOKDOWN_API_KEY_ALLOW_INDEFINITE` | `True` | Allow keys with no expiry |
 | `LOKDOWN_API_KEY_PREFIX` | `lk_` | Prefix for generated keys |
 | `LOKDOWN_API_KEY_AUTH_SCHEME` | `Api-Key` | Authorization header scheme |
+| `LOKDOWN_ACCEPT_UNTRACKED_TOKENS` | `True` | Accept JWTs issued before session tracking |
+| `LOKDOWN_SESSION_LAST_SEEN_INTERVAL` | `300` | Minimum seconds between "last seen" writes |
+| `LOKDOWN_REVOKE_SESSIONS_ON_CREDENTIAL_CHANGE` | `True` | Sign out everywhere on password change or two-factor reset |
+| `LOKDOWN_SECURITY_CHANGE_REQUIRES_2FA` | `True` | Need a fresh check to change two-factor methods |
+| `LOKDOWN_DEVICE_APPROVAL_ENABLED` | `False` | Enable device approval |
+| `LOKDOWN_DEVICE_APPROVAL_TIMEOUT` | `120` | Seconds a code stays valid |
+| `LOKDOWN_DEVICE_APPROVAL_URL` | — | Your approval page, opened by the QR code |
+| `LOKDOWN_DEVICE_APPROVAL_RATE_LIMIT` | `10/m` | Limit on creating and on entering codes |
+| `LOKDOWN_DEVICE_APPROVAL_REQUIRE_VERIFICATION` | `False` | Need a fresh check as well as the matching number |
+| `LOKDOWN_REMEMBER_DEVICE_DAYS` | `30` | Days a device may skip two-factor; `0` turns it off |
+| `LOKDOWN_REMEMBER_DEVICE_COOKIE_NAME` | `lokdown_device` | Cookie name |
+| `LOKDOWN_REMEMBER_DEVICE_COOKIE_SAMESITE` | `Lax` | Use `None` when the web app is on another site |
+| `LOKDOWN_REMEMBER_DEVICE_COOKIE_SECURE` | `not DEBUG` | Send the cookie over HTTPS only |
 
 ### REST Framework and JWT (example defaults)
 
 ```python
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "lokdown.authentication.LokdownJWTAuthentication",
         "lokdown.authentication.LokdownApiKeyAuthentication",
     ],
 }
@@ -290,6 +297,9 @@ Prefix paths with `/api/` when included as `path("api/", include("lokdown.urls")
 | TOTP setup | `auth/2fa/setup/totp`, `auth/2fa/verify/totp` |
 | Passkey | `auth/2fa/passkey/setup`, `auth/2fa/passkey/verify`, `auth/2fa/passkey/options` |
 | Backup / status | `auth/2fa/verify/backup`, `auth/2fa/status`, `auth/2fa/disable` |
+| Sessions | `auth/sessions`, `auth/sessions/count`, `auth/sessions/<id>`, `auth/sessions/revoke-others`, `auth/remembered-devices/<id>` |
+| Fresh check | `auth/confirm`, `auth/confirm/passkey` |
+| Device approval | `auth/device/start`, `auth/device/status`, `auth/device/lookup`, `auth/device/<id>/approve`, `auth/device/<id>/deny` |
 | API keys (OpenAPI tag **API Keys**) | `auth/api-keys`, `auth/api-keys/<id>` |
 
 Allauth headless (`/_allauth/browser/v1/*`) is not in lokdown OpenAPI; use it for provider discovery and OAuth start, then **OAuth** API helpers for the JWT bridge.
@@ -356,6 +366,8 @@ OpenAPI schema in the example project: `example/api_schema.json` — regenerate 
 | `GET /api/auth/2fa/status` | Current 2FA state |
 | `POST /api/auth/2fa/disable` | Disable all 2FA methods |
 
+On an account that already has two-factor, adding or removing a method needs a [fresh check](#fresh-check-for-security-changes) first.
+
 ### Passkey frontend example
 
 ```javascript
@@ -384,6 +396,87 @@ await fetch("/api/auth/2fa/passkey/verify", {
 
 ---
 
+## Sessions and devices
+
+### Setup
+
+Use lokdown's JWT class so that signing a device out takes effect at once. It costs no extra query compared with SimpleJWT's own class. Without it, a signed-out device keeps access until its access token expires (`lokdown.W007`).
+
+```python
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": ["lokdown.authentication.LokdownJWTAuthentication"],
+}
+```
+
+Add the middleware so that browser sign-ins (Django admin and social) end when their session is revoked (`lokdown.W009`):
+
+```python
+MIDDLEWARE = [
+    # ...
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "lokdown.middleware.UserSessionMiddleware",
+    # ...
+]
+```
+
+### Sessions
+
+`GET /api/auth/sessions` lists API, Django admin, and other browser sign-ins with device name, IP address, and last activity. It marks the current session and includes the count and remembered devices. Sign one out with `DELETE /api/auth/sessions/<id>`, or all others with `POST /api/auth/sessions/revoke-others`. In Python, call `count_active_sessions(user)` from `lokdown.helpers.user_session_helper`.
+
+Clients can send `device_name` when signing in to choose the name shown.
+
+A password change signs the user out everywhere. To keep the current session in your own password view:
+
+```python
+from lokdown.helpers.user_session_helper import get_current_session, keep_session
+
+with keep_session(get_current_session(request)):
+    request.user.set_password(new_password)
+    request.user.save()
+```
+
+Things to know:
+
+- `QuerySet.update(password=...)` skips Django signals, so it does not sign anyone out. Save the user instead.
+- A password change also ends the browser session that made it, even if the view calls `update_session_auth_hash()`.
+- The IP address comes from `X-Forwarded-For` when present. Make sure your proxy overwrites that header, or clients can fake it.
+- Signing out of a browser does not end JWTs already issued from that sign-in. They stay in the list and can be revoked.
+
+### Remember this device
+
+Send `"remember_device": true` with the two-factor step. The next password sign-in from that device skips two-factor. The password is always required, and staff are never remembered while `ADMIN_2FA_REQUIRED` is on.
+
+Browsers get an HTTP-only cookie. A web app on another origin must send credentials. Native apps send `"remember_device_transport": "body"`, keep the returned `device_token` in secure storage, and send it as `X-Lokdown-Device` when signing in.
+
+### Device approval
+
+Off unless `LOKDOWN_DEVICE_APPROVAL_ENABLED = True`.
+
+1. The new device calls `auth/device/start`, shows the code and QR image, and keeps `device_secret` private.
+2. The signed-in device sends the code to `auth/device/lookup` and shows the new device's name, IP address, and time.
+3. The new device checks `auth/device/status` every few seconds. Once the request is opened it receives `match_number` and shows it.
+4. The user types that number on the signed-in device, which calls `auth/device/<id>/approve`. One wrong number ends the request.
+5. The next status check returns the tokens, once, with the `username`. Show it, so people notice if they were signed in to someone else's account.
+
+Set `LOKDOWN_DEVICE_APPROVAL_URL` so a phone camera can open your approval page. The code is added as `?code=`, or put `{code}` where you want it.
+
+Matching numbers stops people being tricked into approving a stranger's device. It does not stop someone who already holds a stolen access token, because they see both screens. Set `LOKDOWN_DEVICE_APPROVAL_REQUIRE_VERIFICATION = True` to also ask for a two-factor code, or the password for users without two-factor.
+
+### Fresh check for security changes
+
+On an account with two-factor, adding or removing a method returns `403` with `"code": "verification_required"` until the user confirms again. Send `totp_token`, `backup_code`, or a passkey response to `POST /api/auth/confirm`. For passkeys, get the challenge from `POST /api/auth/confirm/passkey` first. A check lasts five minutes and covers one change. A remembered device never counts. Django admin asks for an existing method on its own page before staff can add another.
+
+### Upgrading from 1.x
+
+- Run `python manage.py migrate`, switch to `LokdownJWTAuthentication`, and add `UserSessionMiddleware`.
+- **Breaking:** clients must call `auth/confirm` before `auth/2fa/disable`, `auth/2fa/passkey/remove`, or adding a second method. `LOKDOWN_SECURITY_CHANGE_REQUIRES_2FA = False` restores the old behaviour.
+- **Breaking:** password changes and two-factor resets now sign users out. `LOKDOWN_REVOKE_SESSIONS_ON_CREDENTIAL_CHANGE = False` turns that off.
+- Minimum versions of Django, DRF, cryptography, and django-allauth are higher, to exclude releases with known vulnerabilities. Pillow is no longer installed; if your project uses it (for example for `ImageField`), add it to your own requirements.
+- Existing JWTs keep working and appear in the session list after their next refresh. That refresh always returns a new refresh token, which clients should store.
+- An old access token cannot be revoked individually before it expires. Revoking all other sessions does refuse it.
+
+---
+
 ## User API keys
 
 Optional **user-tied API keys** for machine-to-machine access to your own protected endpoints. Keys are hashed at rest (Django password hasher, same approach as backup codes). The full key is returned **once** at creation; only metadata is available afterward.
@@ -399,7 +492,7 @@ LOKDOWN_API_KEY_ALLOW_INDEFINITE = True   # set False to require expires_in_days
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "lokdown.authentication.LokdownJWTAuthentication",
         "lokdown.authentication.LokdownApiKeyAuthentication",
     ],
 }
@@ -666,6 +759,8 @@ python manage.py runserver
 - **BackupCodes**: Backup code management
 - **LoginSession**: Active login sessions
 - **FailedBackupCodeAttempt**: Failed backup code tracking
+- **UserSession**, **RememberedDevice**: Signed-in sessions and remembered devices (admin can revoke)
+- **DeviceApprovalRequest**, **SecurityEvent**: Device approval requests and their audit log
 - **UserApiKey**: User-tied API key metadata (hashed secrets; admin can revoke)
 
 Access at `/admin/`
@@ -789,6 +884,9 @@ Lokdown registers warnings when `DEBUG` is False (and for social auth when confi
 | `lokdown.W004` | `SOCIALACCOUNT_ADAPTER` not set to lokdown adapter |
 | `lokdown.W005` | `ADMIN_2FA_REQUIRED` but no TOTP/passkey enrollment enabled |
 | `lokdown.W006` | `ACCOUNT_ADAPTER` not set to lokdown adapter |
+| `lokdown.W007` | SimpleJWT's authentication class used, so revoked sessions keep access until expiry |
+| `lokdown.W008` | `signed_cookies` sessions, so browser sign-ins cannot be revoked |
+| `lokdown.W009` | `UserSessionMiddleware` missing, so a browser can stay signed in after a password change |
 
 ```bash
 python manage.py check
@@ -799,10 +897,10 @@ python manage.py check
 ## Dependencies
 
 - `django-ratelimit` — rate limiting
-- `django-allauth[socialaccount]` — bundled; enable in `INSTALLED_APPS` only for OAuth
+- `django-allauth[headless,socialaccount]` — bundled; enable in `INSTALLED_APPS` only for OAuth
 - `pyotp` — TOTP
 - `webauthn` — passkeys
-- `qrcode`, `Pillow` — QR codes
+- `qrcode[png]` — QR codes
 - `djangorestframework`, `djangorestframework-simplejwt`, `drf-spectacular`, `django-cors-headers`
 
 ---

@@ -33,7 +33,6 @@ def hash_backup_codes(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ("lokdown", "0002_usertimebasedonetimepasswords_pending_totp_secret"),
     ]

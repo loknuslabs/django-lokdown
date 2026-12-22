@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
-from lokdown.models import LoginSession, PasskeyCredential
+from lokdown.models import LoginSession, PasskeyCredential, UserSession
 
 
 @pytest.mark.django_db
@@ -72,7 +72,23 @@ class TestPasskeyController:
         assert response.status_code == status.HTTP_200_OK
         assert len(response.data) == 1
 
+    def test_remove_passkey_needs_fresh_check(self, auth_client, user_with_passkey):
+        cred_id = user_with_passkey.passkey_credentials.first().credential_id
+        response = auth_client.delete(reverse("lokdown:remove_passkey_credential") + f"?credential_id={cred_id}")
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert PasskeyCredential.objects.filter(user=user_with_passkey).count() == 1
+
+    def test_adding_passkey_to_protected_account_needs_fresh_check(self, auth_client_totp):
+        for name, body in (
+            ("setup_passkey", {}),
+            ("verify_passkey_setup", {"session_id": "s", "passkey_response": {"id": "x"}}),
+        ):
+            response = auth_client_totp.post(reverse(f"lokdown:{name}"), body, format="json")
+            assert response.status_code == status.HTTP_403_FORBIDDEN
+            assert response.data["code"] == "verification_required"
+
     def test_remove_passkey_credential(self, auth_client, user_with_passkey):
+        UserSession.objects.filter(user=user_with_passkey).update(verified_at=timezone.now())
         cred_id = user_with_passkey.passkey_credentials.first().credential_id
         url = reverse("lokdown:remove_passkey_credential") + f"?credential_id={cred_id}"
         response = auth_client.delete(url)

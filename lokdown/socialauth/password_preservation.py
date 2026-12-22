@@ -1,6 +1,6 @@
 """Prevent social login from deleting an existing usable password.
 
-allauth's ``SOCIALACCOUNT_EMAIL_AUTHENTICATION`` flow calls ``wipe_password()``
+allauth's ``SOCIALACCOUNT_EMAIL_AUTHENTICATION`` flow wipes the password
 when the matched local email is missing or unverified. Lokdown keeps both
 password and social login available by stashing the hash at social-login start
 and restoring it if a save would make the password unusable.

@@ -48,7 +48,18 @@ from lokdown.helpers.totp_helper import (
 )
 from lokdown.helpers.feature_settings_helper import admin_2fa_required, passkey_enabled, totp_enabled
 from lokdown.helpers.twofa_helper import is_2fa_enabled, serialize_webauthn_options
-from lokdown.models import LoginSession, UserTimeBasedOneTimePasswords
+from lokdown.helpers.remember_device_helper import (
+    find_remembered_device,
+    remember_device,
+    remember_device_available,
+)
+from lokdown.helpers.user_session_helper import (
+    bind_social_sign_in,
+    bind_to_new_session,
+    clear_fresh_checks,
+    handle_credential_change,
+)
+from lokdown.models import LoginSession, RememberedDevice, UserSession, UserTimeBasedOneTimePasswords
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +125,7 @@ def build_pre_2fa_payload(user: User, session_id: str) -> dict[str, Any]:
         "totp_enabled": totp_enabled() and has_totp_enabled(user),
         "passkey_enabled": passkey_enabled() and has_passkey_enabled(user),
         "backup_codes_available": user_backup_codes_exist(user),
+        "remember_device_available": remember_device_available(user),
     }
 
 
@@ -131,8 +143,21 @@ def build_pre_2fa_setup_payload(user: User, session_id: str) -> dict[str, Any]:
     }
 
 
-def build_jwt_token_payload(user: User, *, key_style: TokenKeyStyle = "rest") -> dict[str, Any]:
+def build_jwt_token_payload(
+    user: User,
+    request=None,
+    *,
+    key_style: TokenKeyStyle = "rest",
+    remembered_device: RememberedDevice | None = None,
+    social: bool = False,
+    device_name: str = "",
+) -> dict[str, Any]:
+    """Issue a JWT pair tied to a new tracked session."""
     refresh = RefreshToken.for_user(user)
+    if social:
+        bind_social_sign_in(refresh, user, request)
+    else:
+        bind_to_new_session(refresh, user, request, remembered_device=remembered_device, device_name=device_name)
     access = str(refresh.access_token)
     refresh_token = str(refresh)
     if key_style == "simplejwt":
@@ -168,7 +193,11 @@ def validate_staff_2fa_setup_session(session: LoginSession) -> Response | None:
 def initiate_password_login(user: User, request) -> dict[str, Any]:
     """After valid password auth: return either JWT payload or pre-2FA session payload."""
     if not login_requires_2fa_step(user):
-        return build_jwt_token_payload(user)
+        return build_jwt_token_payload(user, request)
+
+    remembered_device = find_remembered_device(user, request)
+    if remembered_device:
+        return build_jwt_token_payload(user, request, remembered_device=remembered_device)
 
     session_id = create_authentication_session(user, request)
     if not session_id:
@@ -178,14 +207,14 @@ def initiate_password_login(user: User, request) -> dict[str, Any]:
     return build_pre_2fa_payload(user, session_id)
 
 
-def initiate_social_login(user: User) -> dict[str, Any]:
+def initiate_social_login(user: User, request=None) -> dict[str, Any]:
     """After successful OAuth, issue JWTs without TOTP, backup codes, or passkey.
 
     The identity provider already authenticated the user. Lokdown does not require
     a second factor on this path, including for staff when ``ADMIN_2FA_REQUIRED``.
     Password login still uses ``initiate_password_login``.
     """
-    return build_jwt_token_payload(user)
+    return build_jwt_token_payload(user, request, social=True)
 
 
 def complete_staff_login_totp_setup(
@@ -346,10 +375,23 @@ def complete_login_with_tokens(
     *,
     key_style: TokenKeyStyle = "rest",
     message: str | None = None,
+    remember: bool = False,
 ) -> dict[str, Any]:
+    """
+    Finish a pending sign-in and issue JWTs.
+
+    With ``remember``, the payload also carries the raw ``device_token``. Pass it through
+    ``respond_with_remembered_device`` so that browsers get it as an HTTP-only cookie.
+    """
     session.is_authenticated = True
     session.save(update_fields=["is_authenticated"])
-    payload = build_jwt_token_payload(session.user, key_style=key_style)
+
+    remembered_device, device_token = None, None
+    if remember and remember_device_available(session.user):
+        remembered_device, device_token = remember_device(session.user, request)
+    payload = build_jwt_token_payload(session.user, request, key_style=key_style, remembered_device=remembered_device)
+    if device_token:
+        payload["device_token"] = device_token
     if message:
         payload["message"] = message
     return payload
@@ -389,6 +431,7 @@ def complete_totp_setup(user: User, totp_token: str) -> tuple[bool, str | None, 
     ok, backup_codes = setup_totp_complete(user, secret)
     if not ok:
         return False, "Failed to complete TOTP setup", []
+    clear_fresh_checks(user)
     return True, None, backup_codes
 
 
@@ -450,6 +493,7 @@ def complete_passkey_registration(
 
     if not save_passkey_to_database(user, verification, request):
         return False, "Failed to save passkey credential"
+    clear_fresh_checks(user)
 
     return True, None
 
@@ -488,8 +532,9 @@ def begin_passkey_authentication(session: LoginSession, request=None) -> dict[st
     }
 
 
-def disable_user_2fa(user: User) -> None:
-    """Remove all 2FA methods and backup codes for a user."""
+def disable_user_2fa(user: User, *, keep_session: UserSession | None = None) -> None:
+    """Remove all 2FA methods and backup codes, then revoke sessions other than ``keep_session``."""
+    was_enabled = is_2fa_enabled(user)
     try:
         two_fa = UserTimeBasedOneTimePasswords.objects.get(user=user)
     except UserTimeBasedOneTimePasswords.DoesNotExist:
@@ -504,6 +549,9 @@ def disable_user_2fa(user: User) -> None:
     backup_codes_obj = get_or_create_backup_codes(user)
     backup_codes_obj.codes = []
     backup_codes_obj.save(update_fields=["codes", "updated_at"])
+
+    if was_enabled:
+        handle_credential_change(user, keep=keep_session)
 
 
 def verify_admin_second_factor(
@@ -523,6 +571,8 @@ def verify_admin_second_factor(
     backup_code = (backup_code or "").strip() or None
 
     if totp_token and has_totp_enabled(session.user):
+        if check_totp_verify_rate_limit(request, session.user.get_username()):
+            return False, "Too many authentication attempts"
         if verify_totp_login(session.user, totp_token):
             _mark_session_verified(session, "totp")
             return True, None

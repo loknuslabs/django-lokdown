@@ -10,6 +10,9 @@ SOCIALAUTH_SITE_ID_CHECK_ID = "lokdown.W003"
 SOCIALAUTH_ADAPTER_CHECK_ID = "lokdown.W004"
 ADMIN_2FA_FEATURES_CHECK_ID = "lokdown.W005"
 ACCOUNT_ADAPTER_CHECK_ID = "lokdown.W006"
+SESSION_AUTHENTICATION_CHECK_ID = "lokdown.W007"
+SESSION_ENGINE_CHECK_ID = "lokdown.W008"
+SESSION_MIDDLEWARE_CHECK_ID = "lokdown.W009"
 
 
 @register()
@@ -122,5 +125,55 @@ def check_account_adapter(app_configs, **kwargs):
             f"ACCOUNT_ADAPTER is not set to {expected}.",
             hint="Set ACCOUNT_ADAPTER so public registration is gated by LOKDOWN_ALLOW_PUBLIC_REGISTRATION.",
             id=ACCOUNT_ADAPTER_CHECK_ID,
+        )
+    ]
+
+
+@register()
+def check_session_authentication(app_configs, **kwargs):
+    classes = getattr(settings, "REST_FRAMEWORK", {}).get("DEFAULT_AUTHENTICATION_CLASSES", [])
+    if "rest_framework_simplejwt.authentication.JWTAuthentication" not in classes:
+        return []
+    return [
+        Warning(
+            "REST_FRAMEWORK uses SimpleJWT's JWTAuthentication, which does not check for revoked sessions.",
+            hint=(
+                "Use lokdown.authentication.LokdownJWTAuthentication instead. Until then, a signed-out "
+                "device keeps access until its access token expires."
+            ),
+            id=SESSION_AUTHENTICATION_CHECK_ID,
+        )
+    ]
+
+
+@register()
+def check_session_engine(app_configs, **kwargs):
+    if getattr(settings, "SESSION_ENGINE", "") != "django.contrib.sessions.backends.signed_cookies":
+        return []
+    return [
+        Warning(
+            "Browser and admin sign-ins cannot be listed or revoked with the signed_cookies session engine.",
+            hint="Use a server-side SESSION_ENGINE, such as django.contrib.sessions.backends.db.",
+            id=SESSION_ENGINE_CHECK_ID,
+        )
+    ]
+
+
+@register()
+def check_session_middleware(app_configs, **kwargs):
+    middleware = getattr(settings, "MIDDLEWARE", [])
+    if (
+        "lokdown.middleware.UserSessionMiddleware" in middleware
+        or "django.contrib.auth.middleware.AuthenticationMiddleware" not in middleware
+    ):
+        return []
+    return [
+        Warning(
+            "MIDDLEWARE does not include lokdown.middleware.UserSessionMiddleware.",
+            hint=(
+                "Add it after AuthenticationMiddleware. Without it, a browser can stay signed in after "
+                "its session is revoked by a password change."
+            ),
+            id=SESSION_MIDDLEWARE_CHECK_ID,
         )
     ]

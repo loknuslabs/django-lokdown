@@ -6,7 +6,6 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
         ('lokdown', '0003_encrypt_totp_secrets_and_hash_backup_codes'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),

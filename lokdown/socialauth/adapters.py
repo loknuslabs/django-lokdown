@@ -46,7 +46,7 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
         return user
 
     def _ensure_verified_email_for_social_email_auth(self, sociallogin):
-        """Record the provider-verified email so allauth skips ``wipe_password()``.
+        """Record the provider-verified email so allauth does not wipe the password.
 
         Password hashes are also stashed in ``pre_social_login`` so a wipe cannot
         persist even if this email row is missing.

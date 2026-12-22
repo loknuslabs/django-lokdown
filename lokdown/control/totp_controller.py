@@ -6,6 +6,7 @@ from rest_framework import status
 
 from lokdown.helpers.auth_flow_helper import begin_totp_setup, complete_totp_setup
 from lokdown.helpers.feature_settings_helper import feature_disabled_message, totp_enabled
+from lokdown.helpers.fresh_check_helper import require_fresh_check
 from lokdown.helpers.totp_helper import has_totp_enabled
 from lokdown.serializers import (
     ErrorResponseSerializer,
@@ -42,6 +43,9 @@ def setup_totp(request):
             ErrorResponseSerializer({"error": "TOTP is already enabled"}).data,
             status=status.HTTP_400_BAD_REQUEST,
         )
+    error_response = require_fresh_check(request, consume=False)
+    if error_response:
+        return error_response
     try:
         payload = begin_totp_setup(request.user)
     except ValueError as exc:
@@ -69,6 +73,10 @@ def verify_totp_setup(request):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
     data = serializer.validated_data
+    # Completing setup clears the check, so a mistyped code can be corrected.
+    error_response = require_fresh_check(request, consume=False)
+    if error_response:
+        return error_response
     ok, error, backup_codes = complete_totp_setup(request.user, data["totp_token"])
     if not ok:
         code = status.HTTP_401_UNAUTHORIZED if error == "Invalid TOTP token" else status.HTTP_400_BAD_REQUEST

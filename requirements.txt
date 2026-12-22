@@ -1,22 +1,21 @@
 # Runtime dependencies for django-lokdown (see pyproject.toml [project.dependencies])
-# Consumers should pin exact versions in production, e.g. django-lokdown==1.4.3 and
+# Consumers should pin exact versions in production, e.g. django-lokdown==2.0.0 and
 # pip-compile/pylock a transitive lockfile; run `pip-audit` regularly on that lockfile.
-Django>=6.0.6
+Django>=6.0.11
 django-ratelimit>=4.1.0
-djangorestframework>=3.17.1
+djangorestframework>=3.18.2
 djangorestframework-simplejwt>=5.5.1
 drf-spectacular>=0.29.0
 pyotp>=2.9.0
-qrcode>=8.2
+PyJWT>=2.15.0
+qrcode[png]>=8.2
 webauthn>=2.7.1
-Pillow>=12.2.0
-cryptography>=48.0.0
-django-allauth[headless]>=65.18.0
+cryptography>=50.0.0
+django-allauth[headless,socialaccount]>=65.19.6
 
 # Example app and development tools (see pyproject.toml [project.optional-dependencies.dev])
 django-cors-headers>=4.9.0
-black==26.5.1
-flake8>=7.3.0
+ruff==0.17.8
 mypy>=1.19.0
 django-stubs>=5.2.0
 djangorestframework-stubs>=3.16.0

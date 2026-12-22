@@ -56,6 +56,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "lokdown.middleware.UserSessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "allauth.account.middleware.AccountMiddleware",
     "lokdown.socialauth.middleware.RedirectAuthenticatedSocialLoginMiddleware",
@@ -63,6 +64,7 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "lokdown.tests.urls"
+STATIC_URL = "static/"
 
 DATABASES = {
     "default": {
@@ -101,12 +103,13 @@ LOKDOWN_PASSKEY_ENABLED = True
 LOKDOWN_TOTP_ENABLED = True
 LOKDOWN_SOCIALAUTH_ENABLED = True
 LOKDOWN_API_KEYS_ENABLED = True
+LOKDOWN_DEVICE_APPROVAL_ENABLED = True
 LOKDOWN_API_KEY_MAX_LIFESPAN_DAYS = 365
 LOKDOWN_API_KEY_ALLOW_INDEFINITE = True
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "lokdown.authentication.LokdownJWTAuthentication",
         "lokdown.authentication.LokdownApiKeyAuthentication",
     ],
 }

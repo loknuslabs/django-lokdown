@@ -1,4 +1,5 @@
 import json
+import time
 
 from django.conf import settings
 from django.contrib import messages
@@ -6,7 +7,11 @@ from django.contrib.admin import site as admin_site
 from django.contrib.auth import authenticate, login
 from django.shortcuts import redirect, render
 
-from lokdown.helpers.request_auth_helper import clear_admin_pending_session_id
+from lokdown.helpers.request_auth_helper import (
+    clear_admin_pending_session_id,
+    get_admin_pending_session_key,
+    store_admin_pending_session_id,
+)
 from lokdown.helpers.auth_flow_helper import (
     begin_passkey_registration,
     begin_totp_setup,
@@ -25,9 +30,12 @@ from lokdown.helpers.totp_helper import (
     has_totp_enabled,
 )
 from lokdown.helpers.feature_settings_helper import admin_2fa_required, passkey_enabled, totp_enabled
+from lokdown.helpers.fresh_check_helper import FRESH_CHECK_LIFETIME
+from lokdown.helpers.session_settings_helper import security_change_requires_2fa
 from lokdown.helpers.twofa_helper import get_available_2fa_methods, is_2fa_enabled
 
 _MODEL_BACKEND = "django.contrib.auth.backends.ModelBackend"
+_CONFIRMED_AT = "lokdown_admin_confirmed_at"
 
 
 def _login_staff_user(request, user) -> None:
@@ -67,7 +75,7 @@ def admin_login_view(request):
                 messages.error(request, "Failed to create authentication session.")
                 return redirect("admin_login")
 
-            request.session["admin_2fa_session_id"] = session_id
+            store_admin_pending_session_id(request, session_id)
             if not has_2fa:
                 return redirect("admin_2fa_setup")
             return redirect("admin_2fa_verify")
@@ -76,7 +84,7 @@ def admin_login_view(request):
 
 
 def _get_admin_pending_session(request):
-    session_id = request.session.get("admin_2fa_session_id")
+    session_id = request.session.get(get_admin_pending_session_key())
     session, _error = validate_session_data(session_id)
     return session
 
@@ -87,8 +95,9 @@ def admin_2fa_setup_view(request):
         return redirect("admin_login")
 
     user = session.user
-    if not has_totp_enabled(user) and has_passkey_enabled(user):
-        user.passkey_credentials.all().delete()
+    # Only the password is proven here, so an account with 2FA must verify, never enroll again.
+    if is_2fa_enabled(user):
+        return redirect("admin_2fa_verify")
 
     if request.method == "POST":
         setup_type = request.POST.get("setup_type")
@@ -119,6 +128,17 @@ def admin_2fa_setup_view(request):
     )
 
 
+def _verification_methods(user) -> list[str]:
+    methods = []
+    if has_totp_enabled(user):
+        methods.append("totp")
+    if has_passkey_enabled(user):
+        methods.append("passkey")
+    if user_backup_codes_exist(user):
+        methods.append("backup")
+    return methods
+
+
 def admin_2fa_verify_view(request):
     session = _get_admin_pending_session(request)
     if not session:
@@ -128,14 +148,6 @@ def admin_2fa_verify_view(request):
     user = session.user
     if not is_2fa_enabled(user):
         return redirect("admin_2fa_setup")
-
-    available_methods = []
-    if has_totp_enabled(user):
-        available_methods.append("totp")
-    if has_passkey_enabled(user):
-        available_methods.append("passkey")
-    if user_backup_codes_exist(user):
-        available_methods.append("backup")
 
     if request.method == "POST":
         ok, error = verify_admin_second_factor(
@@ -156,7 +168,7 @@ def admin_2fa_verify_view(request):
     return render(
         request,
         "2fa_verify.html",
-        {"available_methods": available_methods, "user": user},
+        {"available_methods": _verification_methods(user), "user": user},
     )
 
 
@@ -164,6 +176,9 @@ def admin_2fa_verify_totp_setup(request):
     session = _get_admin_pending_session(request)
     if not session:
         return redirect("admin_login")
+
+    if is_2fa_enabled(session.user):
+        return redirect("admin_2fa_verify")
 
     if request.method == "POST":
         totp_token = request.POST.get("totp_token")
@@ -187,6 +202,8 @@ def admin_2fa_setup_passkey_view(request):
         return redirect("admin_2fa_setup")
 
     user = session.user
+    if is_2fa_enabled(user):
+        return redirect("admin_2fa_verify")
 
     if request.method == "POST":
         passkey_response = request.POST.get("passkey_response")
@@ -209,7 +226,7 @@ def admin_2fa_setup_passkey_view(request):
         messages.error(request, "Failed to generate passkey options.")
         return redirect("admin_2fa_setup")
 
-    request.session["admin_2fa_session_id"] = result["session_id"]
+    store_admin_pending_session_id(request, result["session_id"])
     return render(
         request,
         "2fa_setup_passkey.html",
@@ -218,6 +235,49 @@ def admin_2fa_setup_passkey_view(request):
             "session_id": result["session_id"],
         },
     )
+
+
+def _confirm_first(request, setup_url_name: str):
+    """Redirect to the confirm page unless the user has just proven a factor they already have."""
+    if not security_change_requires_2fa() or not is_2fa_enabled(request.user):
+        return None
+    if time.time() - request.session.get(_CONFIRMED_AT, 0) < FRESH_CHECK_LIFETIME.total_seconds():
+        return None
+    request.session["admin_confirm_next"] = setup_url_name
+    return redirect("admin_current_user_confirm")
+
+
+def admin_current_user_confirm(request):
+    """Ask signed-in staff for an existing factor before they add another one."""
+    if not request.user.is_authenticated or not request.user.is_staff:
+        return redirect("admin_login" if admin_2fa_required() else "admin:login")
+
+    user = request.user
+    next_url_name = request.session.get("admin_confirm_next")
+    if not next_url_name or not is_2fa_enabled(user):
+        return redirect("admin:index")
+
+    pending = _get_admin_pending_session(request)
+    if pending is None or pending.user_id != user.pk or pending.is_authenticated:
+        store_admin_pending_session_id(request, create_authentication_session(user, request))
+        pending = _get_admin_pending_session(request)
+
+    if request.method == "POST" and pending:
+        ok, error = verify_admin_second_factor(
+            pending,
+            request.POST.get("totp_token"),
+            request.POST.get("passkey_response"),
+            request.POST.get("backup_code"),
+            request,
+        )
+        if ok:
+            clear_admin_pending_session_id(request)
+            del request.session["admin_confirm_next"]
+            request.session[_CONFIRMED_AT] = time.time()
+            return redirect(next_url_name)
+        messages.error(request, error or "Invalid 2FA token.")
+
+    return render(request, "2fa_verify.html", {"available_methods": _verification_methods(user), "user": user})
 
 
 def admin_current_user_totp_setup(request):
@@ -229,19 +289,22 @@ def admin_current_user_totp_setup(request):
         return redirect("admin:index")
 
     user = request.user
+    if has_totp_enabled(user):
+        messages.error(request, "TOTP is already enabled.")
+        return redirect("admin:lokdown_usertimebasedonetimepasswords_changelist")
+    confirm = _confirm_first(request, "admin_current_user_totp_setup")
+    if confirm:
+        return confirm
     get_or_create_totp(user)
 
     if request.method == "POST":
         ok, error, backup_codes = complete_totp_setup(user, request.POST.get("totp_code"))
         if ok:
+            request.session.pop(_CONFIRMED_AT, None)
             request.session["admin_current_user_pending_backup_codes"] = backup_codes
             messages.success(request, "TOTP setup completed successfully!")
             return redirect("admin_current_user_backup_codes")
         messages.error(request, error or "Invalid TOTP code.")
-
-    if has_totp_enabled(user):
-        messages.error(request, "TOTP is already enabled.")
-        return redirect("admin:lokdown_usertimebasedonetimepasswords_changelist")
 
     try:
         payload = begin_totp_setup(user)
@@ -269,6 +332,9 @@ def admin_current_user_passkey_setup(request):
         return redirect("admin:index")
 
     user = request.user
+    confirm = _confirm_first(request, "admin_current_user_passkey_setup")
+    if confirm:
+        return confirm
 
     if request.method == "POST":
         passkey_response = request.POST.get("passkey_response")
@@ -284,6 +350,7 @@ def admin_current_user_passkey_setup(request):
             request=request,
         )
         if ok:
+            request.session.pop(_CONFIRMED_AT, None)
             del request.session["current_user_passkey_session_id"]
             messages.success(request, "Passkey setup completed successfully!")
             return redirect("admin:lokdown_passkeycredential_changelist")
