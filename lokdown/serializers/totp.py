@@ -25,7 +25,7 @@ class TwoFactorSetupCompleteResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
     backup_codes = serializers.ListField(
         child=serializers.CharField(),
-        help_text=("Plaintext backup codes shown once after TOTP setup. " "They are not returned again via the API."),
+        help_text=("Plaintext backup codes shown once after TOTP setup. They are not returned again via the API."),
     )
 
 

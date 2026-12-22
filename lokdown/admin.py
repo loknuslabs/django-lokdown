@@ -401,8 +401,10 @@ class UndeletableAdmin(ReadOnlyAdmin):
 
     delete_refused_message = ""
 
-    def get_actions(self, request):
-        actions = super().get_actions(request)
+    def get_actions(self, request, action_location=None):
+        # Django 6.1 added action_location; earlier versions do not accept it.
+        kwargs = {} if action_location is None else {"action_location": action_location}
+        actions = super().get_actions(request, **kwargs)
         actions.pop("delete_selected", None)
         return actions
 

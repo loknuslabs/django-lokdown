@@ -99,18 +99,7 @@ Configure WebAuthn settings (see [Configuration](#configuration)). Optional OAut
 
 ### Requirements
 
-```txt
-Django>=4.2.3
-djangorestframework
-djangorestframework-simplejwt
-django-cors-headers
-drf-spectacular
-django-lokdown
-pyotp
-webauthn
-qrcode
-Pillow
-```
+Python 3.13+ and Django 6.0.11+. Everything else is installed with the package; see `pyproject.toml` for minimum versions.
 
 ---
 
@@ -482,6 +471,7 @@ On an account with two-factor, adding or removing a method returns `403` with `"
 - Run `python manage.py migrate`, switch to `LokdownJWTAuthentication`, and add `UserSessionMiddleware`.
 - **Breaking:** clients must call `auth/confirm` before `auth/2fa/disable`, `auth/2fa/passkey/remove`, or adding a second method. `LOKDOWN_SECURITY_CHANGE_REQUIRES_2FA = False` restores the old behaviour.
 - **Breaking:** password changes and two-factor resets now sign users out. `LOKDOWN_REVOKE_SESSIONS_ON_CREDENTIAL_CHANGE = False` turns that off.
+- Minimum versions of Django, DRF, cryptography, and django-allauth are higher, to exclude releases with known vulnerabilities. Pillow is no longer installed; if your project uses it (for example for `ImageField`), add it to your own requirements.
 - Existing JWTs keep working and appear in the session list after their next refresh. That refresh always returns a new refresh token, which clients should store.
 - An old access token cannot be revoked individually before it expires. Revoking all other sessions does refuse it.
 
@@ -907,10 +897,10 @@ python manage.py check
 ## Dependencies
 
 - `django-ratelimit` — rate limiting
-- `django-allauth[socialaccount]` — bundled; enable in `INSTALLED_APPS` only for OAuth
+- `django-allauth[headless,socialaccount]` — bundled; enable in `INSTALLED_APPS` only for OAuth
 - `pyotp` — TOTP
 - `webauthn` — passkeys
-- `qrcode`, `Pillow` — QR codes
+- `qrcode[png]` — QR codes
 - `djangorestframework`, `djangorestframework-simplejwt`, `drf-spectacular`, `django-cors-headers`
 
 ---

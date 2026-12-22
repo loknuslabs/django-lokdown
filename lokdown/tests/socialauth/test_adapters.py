@@ -1,6 +1,6 @@
 import pytest
 from allauth.account.models import EmailAddress
-from allauth.socialaccount.internal.flows.email_authentication import wipe_password
+from allauth.socialaccount.models import SocialAccount, SocialLogin
 from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.test import RequestFactory, override_settings
@@ -13,6 +13,13 @@ class _FakeSocialLogin:
         self.user = user if user is not None else User()
         self.account = account
         self._did_authenticate_by_email = authenticated_email
+
+
+def accept_login(user, email):
+    """Run allauth's own step that wipes the password when ``email`` is not verified."""
+    sociallogin = SocialLogin(user=user, account=SocialAccount(provider="google", uid="1"))
+    sociallogin._did_authenticate_by_email = email
+    sociallogin._accept_login(RequestFactory().get("/"))
 
 
 @pytest.mark.django_db
@@ -92,7 +99,7 @@ class TestCustomSocialAccountAdapter:
         sociallogin = _FakeSocialLogin(user=user, authenticated_email="staff@example.com")
 
         adapter.pre_social_login(None, sociallogin)
-        wipe_password(RequestFactory().get("/"), user, "staff@example.com")
+        accept_login(user, "staff@example.com")
 
         user.refresh_from_db()
         assert user.has_usable_password()
@@ -118,7 +125,7 @@ class TestCustomSocialAccountAdapter:
             None,
             _FakeSocialLogin(user=user, authenticated_email="local@example.com"),
         )
-        wipe_password(RequestFactory().get("/"), user, "local@example.com")
+        accept_login(user, "local@example.com")
 
         user.refresh_from_db()
         assert user.has_usable_password()
@@ -146,7 +153,7 @@ class TestCustomSocialAccountAdapter:
         )
         adapter = CustomSocialAccountAdapter()
         adapter.pre_social_login(None, _FakeSocialLogin(user=user))
-        wipe_password(RequestFactory().get("/"), user, "staffwipe@example.com")
+        accept_login(user, "staffwipe@example.com")
 
         user.refresh_from_db()
         assert user.has_usable_password()
