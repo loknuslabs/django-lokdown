@@ -4,7 +4,8 @@ import time
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin import site as admin_site
-from django.contrib.auth import authenticate, login
+from django.contrib.admin.forms import AdminAuthenticationForm
+from django.contrib.auth import login
 from django.shortcuts import redirect, render
 
 from lokdown.helpers.request_auth_helper import (
@@ -33,9 +34,35 @@ from lokdown.helpers.feature_settings_helper import admin_2fa_required, passkey_
 from lokdown.helpers.fresh_check_helper import FRESH_CHECK_LIFETIME
 from lokdown.helpers.session_settings_helper import security_change_requires_2fa
 from lokdown.helpers.twofa_helper import get_available_2fa_methods, is_2fa_enabled
+from lokdown.socialauth.session import signed_in_by_provider
 
 _MODEL_BACKEND = "django.contrib.auth.backends.ModelBackend"
 _CONFIRMED_AT = "lokdown_admin_confirmed_at"
+_SECOND_FACTOR = "lokdown_admin_second_factor"
+
+
+def guard_admin_site() -> None:
+    """
+    While ``ADMIN_2FA_REQUIRED`` is on, open the admin only to sessions that passed the second factor.
+
+    Replacing the login page is not enough: any other way to get a staff session, such as allauth's password login,
+    would open the admin with the password alone. A sign-in through a social provider counts as complete.
+    """
+    if getattr(admin_site, "_lokdown_guarded", False):
+        return
+    has_permission = admin_site.has_permission
+
+    def has_permission_after_second_factor(request) -> bool:
+        if not has_permission(request):
+            return False
+        return (
+            not admin_2fa_required()
+            or request.session.get(_SECOND_FACTOR) == str(request.user.pk)
+            or signed_in_by_provider(request)
+        )
+
+    admin_site.has_permission = has_permission_after_second_factor  # type: ignore[method-assign]
+    admin_site._lokdown_guarded = True  # type: ignore[attr-defined]
 
 
 def _login_staff_user(request, user) -> None:
@@ -55,15 +82,23 @@ def _login_staff_user(request, user) -> None:
     login(request, user, backend=backend)
 
 
+def _login_after_second_factor(request, user) -> None:
+    _login_staff_user(request, user)
+    request.session[_SECOND_FACTOR] = str(user.pk)
+
+
 def admin_login_view(request):
     """Custom admin login with optional 2FA."""
     if request.method == "POST":
-        username = request.POST.get("username")
-        password = request.POST.get("password")
-        user = authenticate(request, username=username, password=password)
+        # Django's own form, so that the username is read once and in one way. It checks for active staff.
+        form = AdminAuthenticationForm(request, data=request.POST)
+        user = form.get_user() if form.is_valid() else None
 
-        if user is None or not user.is_staff:
+        if user is None:
             messages.error(request, "Invalid credentials or insufficient permissions.")
+            # Only show the page again. Handing the POST to Django would sign in with the password alone whenever its
+            # check succeeds.
+            request.method = "GET"
         elif not admin_2fa_required():
             _login_staff_user(request, user)
             return redirect("admin:index")
@@ -161,7 +196,7 @@ def admin_2fa_verify_view(request):
             # Clear before login(): Django flushes the session when switching users
             # (e.g. OAuth user already signed in, then staff completes admin 2FA).
             clear_admin_pending_session_id(request)
-            _login_staff_user(request, user)
+            _login_after_second_factor(request, user)
             return redirect("admin:index")
         messages.error(request, error or "Invalid 2FA token.")
 
@@ -216,7 +251,7 @@ def admin_2fa_setup_passkey_view(request):
             )
             if ok:
                 clear_admin_pending_session_id(request)
-                _login_staff_user(request, user)
+                _login_after_second_factor(request, user)
                 messages.success(request, "Passkey setup completed successfully!")
                 return redirect("admin:index")
             messages.error(request, error or "Passkey setup failed.")
@@ -249,7 +284,7 @@ def _confirm_first(request, setup_url_name: str):
 
 def admin_current_user_confirm(request):
     """Ask signed-in staff for an existing factor before they add another one."""
-    if not request.user.is_authenticated or not request.user.is_staff:
+    if not admin_site.has_permission(request):
         return redirect("admin_login" if admin_2fa_required() else "admin:login")
 
     user = request.user
@@ -281,7 +316,7 @@ def admin_current_user_confirm(request):
 
 
 def admin_current_user_totp_setup(request):
-    if not request.user.is_authenticated or not request.user.is_staff:
+    if not admin_site.has_permission(request):
         return redirect("admin_login" if admin_2fa_required() else "admin:login")
 
     if not totp_enabled():
@@ -324,7 +359,7 @@ def admin_current_user_totp_setup(request):
 
 
 def admin_current_user_passkey_setup(request):
-    if not request.user.is_authenticated or not request.user.is_staff:
+    if not admin_site.has_permission(request):
         return redirect("admin_login" if admin_2fa_required() else "admin:login")
 
     if not passkey_enabled():
@@ -374,7 +409,7 @@ def admin_current_user_passkey_setup(request):
 
 
 def admin_current_user_backup_codes(request):
-    if not request.user.is_authenticated or not request.user.is_staff:
+    if not admin_site.has_permission(request):
         return redirect("admin_login" if admin_2fa_required() else "admin:login")
 
     if request.method == "POST":

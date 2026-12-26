@@ -12,7 +12,11 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework_simplejwt.exceptions import TokenError
 
-from lokdown.helpers.auth_flow_helper import initiate_social_login
+from lokdown.helpers.auth_flow_helper import (
+    initiate_password_login,
+    initiate_social_login,
+    login_requires_2fa_step,
+)
 from lokdown.helpers.feature_settings_helper import feature_disabled_message, socialauth_enabled
 from lokdown.serializers.socialauth import (
     OAuthProviderRedirectSerializer,
@@ -21,6 +25,7 @@ from lokdown.serializers.socialauth import (
     OAuthSessionBridgeResponseSerializer,
 )
 from lokdown.socialauth.callback_url import InvalidOAuthCallbackUrlError
+from lokdown.socialauth.session import signed_in_by_provider
 from lokdown.socialauth.settings_helper import get_enabled_social_providers
 
 
@@ -50,7 +55,14 @@ def _invalid_callback_url_response() -> Response:
 
 
 def bridge_oauth_session_to_lokdown(user, request) -> dict:
-    """After OAuth Django session exists, return lokdown JWTs (no 2FA step)."""
+    """
+    After OAuth Django session exists, return lokdown JWTs (no 2FA step).
+
+    A session that was made with a password proves only the password, so it gets the answer of a password login: the
+    pending session, when the user has two-factor or has to set it up.
+    """
+    if not signed_in_by_provider(request) and login_requires_2fa_step(user):
+        return initiate_password_login(user, request)
     return initiate_social_login(user, request)
 
 
@@ -186,6 +198,8 @@ def oauth_provider_login(request, provider: str):
         "session cookie (`sessionid` on the API origin). Returns JSON only — JWT pair with "
         "`requires_2fa: false`. Social login does **not** require TOTP, backup codes, "
         "or passkey, including for staff when `ADMIN_2FA_REQUIRED` is True. "
+        "A session that was signed in with a password instead gets the same answer as "
+        "`POST /api/auth/login`, with a pending `session_id` when a second factor is needed. "
         "Authenticates via Django **session cookie** (`sessionid`), not Bearer JWT. "
         "Requires **POST** with CSRF protection (`X-CSRFToken` header or "
         "`csrfmiddlewaretoken` body field). Same-origin SPAs can proxy `/accounts/*` and "
@@ -223,4 +237,6 @@ def oauth_callback_bridge(request):
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
 
+    if payload["requires_2fa"]:
+        return Response(payload)
     return Response(OAuthSessionBridgeResponseSerializer(payload).data)

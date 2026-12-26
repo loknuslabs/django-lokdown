@@ -574,7 +574,7 @@ globals().update(get_allauth_recommended_settings())
 
 SITE_ID = 1
 LOKDOWN_SOCIALAUTH_ENABLED_PROVIDERS = ["google", "github"]
-SOCIALACCOUNT_PROVIDERS = {"github": {"VERIFIED_EMAIL": True}}
+SOCIALACCOUNT_PROVIDERS = {"github": {}}
 
 MIDDLEWARE = [
     # ...
@@ -589,6 +589,8 @@ urlpatterns = [
     path("api/", include("lokdown.urls")),
 ]
 ```
+
+**Never set `VERIFIED_EMAIL: True` for GitHub.** Earlier versions of this page did. GitHub says for each address whether it is verified. That setting overrules it, so anyone who adds your address to their own GitHub account would be signed in as you. lokdown's adapter ignores it for GitHub since 2.0.1. If you used it, check the linked accounts under **Social accounts** in the admin.
 
 ### OAuth credentials (Django admin)
 
@@ -790,6 +792,12 @@ urlpatterns = override_admin_urls(urlpatterns)
 - Dark mode support
 - Security dashboard with adoption statistics
 
+While `ADMIN_2FA_REQUIRED` is on, the admin opens only for sessions that passed the second factor on these pages, or that a social provider signed in. A staff session made in any other way, for example with allauth's own password login, is sent to the login page.
+
+**Actions need the change permission.** Turning off two-factor, signing people out, revoking keys and replacing backup codes need `change` on the model, such as `lokdown.change_usertimebasedonetimepasswords`. Staff who may only view a list can no longer use them.
+
+**Upgrading from 2.0.0:** signed-in staff sign in to the admin once more. Give staff who used these actions the change permission.
+
 **Note:** If a user is already signed in via OAuth and then completes admin 2FA, lokdown clears the pending session key before switching users to avoid session flush errors.
 
 ---
@@ -887,6 +895,7 @@ Lokdown registers warnings when `DEBUG` is False (and for social auth when confi
 | `lokdown.W007` | SimpleJWT's authentication class used, so revoked sessions keep access until expiry |
 | `lokdown.W008` | `signed_cookies` sessions, so browser sign-ins cannot be revoked |
 | `lokdown.W009` | `UserSessionMiddleware` missing, so a browser can stay signed in after a password change |
+| `lokdown.W010` | `VERIFIED_EMAIL: True` for a provider while people are signed in by email address |
 
 ```bash
 python manage.py check

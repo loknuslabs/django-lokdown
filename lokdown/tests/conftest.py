@@ -12,6 +12,22 @@ from lokdown.helpers.totp_helper import get_or_create_totp, write_stored_secret
 from lokdown.models import LoginSession, PasskeyCredential
 
 
+def sign_in_by_provider(client, user):
+    """A Django session as allauth leaves it after a social sign-in."""
+    client.force_login(user)
+    session = client.session
+    session["account_authentication_methods"] = [{"method": "socialaccount", "provider": "google", "uid": "1"}]
+    session.save()
+
+
+def sign_in_to_admin(client, user):
+    """A Django session of someone who passed the second factor on the admin's own page."""
+    client.force_login(user)
+    session = client.session
+    session["lokdown_admin_second_factor"] = str(user.pk)
+    session.save()
+
+
 @pytest.fixture(autouse=True)
 def clear_cache():
     cache.clear()

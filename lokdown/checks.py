@@ -13,6 +13,7 @@ ACCOUNT_ADAPTER_CHECK_ID = "lokdown.W006"
 SESSION_AUTHENTICATION_CHECK_ID = "lokdown.W007"
 SESSION_ENGINE_CHECK_ID = "lokdown.W008"
 SESSION_MIDDLEWARE_CHECK_ID = "lokdown.W009"
+UNVERIFIED_EMAIL_CHECK_ID = "lokdown.W010"
 
 
 @register()
@@ -175,5 +176,26 @@ def check_session_middleware(app_configs, **kwargs):
                 "its session is revoked by a password change."
             ),
             id=SESSION_MIDDLEWARE_CHECK_ID,
+        )
+    ]
+
+
+@register()
+def check_unverified_provider_emails(app_configs, **kwargs):
+    if not _socialauth_in_use() or not getattr(settings, "SOCIALACCOUNT_EMAIL_AUTHENTICATION", False):
+        return []
+    providers = getattr(settings, "SOCIALACCOUNT_PROVIDERS", {}) or {}
+    trusted = sorted(name for name, options in providers.items() if options.get("VERIFIED_EMAIL") is True)
+    if not trusted:
+        return []
+    return [
+        Warning(
+            f"VERIFIED_EMAIL is True for {', '.join(trusted)}, and SOCIALACCOUNT_EMAIL_AUTHENTICATION is on.",
+            hint=(
+                "Whoever can enter someone's address at that provider is signed in as that person here. Remove "
+                "VERIFIED_EMAIL unless nobody can use an address there that is not theirs. For github it has no "
+                "effect any more with lokdown's adapter."
+            ),
+            id=UNVERIFIED_EMAIL_CHECK_ID,
         )
     ]

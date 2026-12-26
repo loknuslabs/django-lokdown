@@ -27,6 +27,47 @@ from lokdown.models import (
 )
 
 
+# What the pages leave out on purpose. Django lets anyone who may view a list filter it by every field of
+# the model, shown or not. The number of rows then gives a hidden value away letter by letter.
+_NEVER_FILTER_BY = {
+    "adopted_jti",
+    "challenge",
+    "code_hash",
+    "codes",
+    "django_session_key",
+    "key_hash",
+    "match_number",
+    "pending_totp_secret",
+    "secret_hash",
+    "session_id",
+    "token_hash",
+    "totp_secret",
+}
+
+
+class LokdownAdmin(admin.ModelAdmin):
+    """
+    Actions here name a permission: without one, Django offers them to everyone who may view the list.
+
+    The records can't be edited, so ``has_change_permission`` is off for the forms. ``act_on`` is the change permission
+    itself, for the actions.
+    """
+
+    def lookup_allowed(self, lookup, value, request):
+        if _NEVER_FILTER_BY & set(lookup.split("__")):
+            return False
+        return super().lookup_allowed(lookup, value, request)
+
+    def has_act_on_permission(self, request):
+        return self._may_change(request, self.opts.model_name)
+
+    def has_act_on_backup_codes_permission(self, request):
+        return self._may_change(request, BackupCodes._meta.model_name)
+
+    def _may_change(self, request, model_name):
+        return request.user.has_perm(f"lokdown.change_{model_name}")
+
+
 class RecentActivityFilter(SimpleListFilter):
     title = "Recent Activity"
     parameter_name = "recent_activity"
@@ -62,7 +103,7 @@ class TotpStatusFilter(SimpleListFilter):
         return queryset
 
 
-class TwoFactorMethodAdmin(admin.ModelAdmin):
+class TwoFactorMethodAdmin(LokdownAdmin):
     """Deleting a user's last method is a two-factor reset, so it signs them out like one."""
 
     def delete_model(self, request, obj):
@@ -94,7 +135,7 @@ class UserTimeBasedOneTimePasswordsAdmin(TwoFactorMethodAdmin):
     def totp_status(self, obj):
         return bool(obj.totp_secret)
 
-    @admin.action(description="Disable all 2FA for selected users")
+    @admin.action(description="Disable all 2FA for selected users", permissions=["act_on"])
     def disable_2fa_for_users(self, request, queryset):
         count = 0
         for row in queryset.select_related("user"):
@@ -102,7 +143,7 @@ class UserTimeBasedOneTimePasswordsAdmin(TwoFactorMethodAdmin):
             count += 1
         self.message_user(request, f"2FA disabled for {count} user(s).")
 
-    @admin.action(description="Regenerate backup codes (requires TOTP or passkey)")
+    @admin.action(description="Regenerate backup codes (requires TOTP or passkey)", permissions=["act_on_backup_codes"])
     def regenerate_backup_codes(self, request, queryset):
         updated = 0
         for row in queryset.select_related("user"):
@@ -182,7 +223,7 @@ class PasskeyCredentialAdmin(TwoFactorMethodAdmin):
 
 
 @admin.register(BackupCodes)
-class BackupCodesAdmin(admin.ModelAdmin):
+class BackupCodesAdmin(LokdownAdmin):
     list_display = ("user", "remaining_count", "created_at", "updated_at")
     list_filter = ("created_at", "updated_at")
     search_fields = ("user__username", "user__email")
@@ -193,7 +234,7 @@ class BackupCodesAdmin(admin.ModelAdmin):
     def remaining_count(self, obj):
         return len(obj.codes or [])
 
-    @admin.action(description="Regenerate backup codes")
+    @admin.action(description="Regenerate backup codes", permissions=["act_on"])
     def regenerate_codes(self, request, queryset):
         updated = 0
         for obj in queryset.select_related("user"):
@@ -217,7 +258,7 @@ class BackupCodesAdmin(admin.ModelAdmin):
 
 
 @admin.register(LoginSession)
-class LoginSessionAdmin(admin.ModelAdmin):
+class LoginSessionAdmin(LokdownAdmin):
     list_display = (
         "user",
         "session_id_short",
@@ -235,15 +276,16 @@ class LoginSessionAdmin(admin.ModelAdmin):
         "passkey_verified",
         "created_at",
     )
-    search_fields = ("user__username", "user__email", "session_id", "ip_address")
+    search_fields = ("user__username", "user__email", "ip_address")
+    # Whoever has the session id can finish the sign-in.
+    exclude = ("session_id", "challenge")
     readonly_fields = (
-        "session_id",
+        "session_id_short",
         "user",
         "is_authenticated",
         "requires_2fa",
         "totp_verified",
         "passkey_verified",
-        "challenge",
         "ip_address",
         "user_agent",
         "created_at",
@@ -253,8 +295,7 @@ class LoginSessionAdmin(admin.ModelAdmin):
 
     @admin.display(description="Session ID")
     def session_id_short(self, obj):
-        sid = obj.session_id
-        return sid[:20] + "..." if len(sid) > 20 else sid
+        return f"{obj.session_id[:8]}…"
 
     @admin.display(description="Status")
     def security_status(self, obj):
@@ -272,12 +313,12 @@ class LoginSessionAdmin(admin.ModelAdmin):
     def is_expired(self, obj):
         return obj.expires_at < timezone.now()
 
-    @admin.action(description="Expire selected sessions")
+    @admin.action(description="Expire selected sessions", permissions=["act_on"])
     def expire_sessions(self, request, queryset):
         updated = queryset.update(expires_at=timezone.now())
         self.message_user(request, f"Expired {updated} session(s).")
 
-    @admin.action(description="Delete expired sessions")
+    @admin.action(description="Delete expired sessions", permissions=["delete"])
     def delete_expired_sessions(self, request, queryset):
         expired = queryset.filter(expires_at__lt=timezone.now())
         count = expired.count()
@@ -295,7 +336,7 @@ class LoginSessionAdmin(admin.ModelAdmin):
 
 
 @admin.register(FailedBackupCodeAttempt)
-class FailedBackupCodeAttemptAdmin(admin.ModelAdmin):
+class FailedBackupCodeAttemptAdmin(LokdownAdmin):
     list_display = ("user", "ip_address", "attempted_code", "user_agent_short", "created_at", "time_ago")
     list_filter = (RecentActivityFilter, "ip_address", "created_at")
     search_fields = ("user__username", "user__email", "ip_address", "attempted_code")
@@ -332,7 +373,7 @@ class FailedBackupCodeAttemptAdmin(admin.ModelAdmin):
 
 
 @admin.register(UserApiKey)
-class UserApiKeyAdmin(admin.ModelAdmin):
+class UserApiKeyAdmin(LokdownAdmin):
     list_display = (
         "user",
         "name",
@@ -365,7 +406,7 @@ class UserApiKeyAdmin(admin.ModelAdmin):
             return False
         return True
 
-    @admin.action(description="Revoke selected API keys")
+    @admin.action(description="Revoke selected API keys", permissions=["act_on"])
     def revoke_selected_keys(self, request, queryset):
         updated = queryset.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
         self.message_user(request, f"Revoked {updated} API key(s).")
@@ -380,7 +421,7 @@ class UserApiKeyAdmin(admin.ModelAdmin):
         return False
 
 
-class ReadOnlyAdmin(admin.ModelAdmin):
+class ReadOnlyAdmin(LokdownAdmin):
     """Records written by lokdown. Staff can view them but not add or edit them."""
 
     list_select_related = ("user",)
@@ -425,7 +466,7 @@ class UserSessionAdmin(UndeletableAdmin):
     exclude = ("django_session_key", "adopted_jti")
     actions = ["revoke_selected_sessions"]
 
-    @admin.action(description="Sign out selected sessions")
+    @admin.action(description="Sign out selected sessions", permissions=["act_on"])
     def revoke_selected_sessions(self, request, queryset):
         count = sum(revoke_session(session.user, session.pk) for session in queryset.select_related("user"))
         self.message_user(request, f"Signed out {count} session(s).")
@@ -441,7 +482,7 @@ class RememberedDeviceAdmin(ReadOnlyAdmin):
     exclude = ("token_hash",)
     actions = ["forget_selected_devices"]
 
-    @admin.action(description="Forget selected devices")
+    @admin.action(description="Forget selected devices", permissions=["act_on"])
     def forget_selected_devices(self, request, queryset):
         count = queryset.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
         self.message_user(request, f"Forgot {count} device(s).")
