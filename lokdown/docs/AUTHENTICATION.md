@@ -36,7 +36,9 @@ Non-staff users are unaffected. When `ADMIN_2FA_REQUIRED = False`, staff without
 
 After a successful social/OAuth login, `POST /api/auth/oauth/callback` always issues JWTs (`requires_2fa: false`). The user does **not** submit TOTP, backup codes, or a passkey. This is true for **staff and non-staff**, including when `ADMIN_2FA_REQUIRED = True` and when the user already has TOTP or passkeys enrolled.
 
-Password login is unchanged. Django admin HTML login (username/password) still requires 2FA for staff when `ADMIN_2FA_REQUIRED`.
+This is only for sessions that a provider signed in. A Django session that was made with a password, for example with allauth's own password login, gets the same answer as `POST /api/auth/login`: a pending `session_id` when the user has two-factor or has to set it up.
+
+Password login is unchanged. Django admin HTML login (username/password) still requires 2FA for staff when `ADMIN_2FA_REQUIRED`, and the admin does not open for a staff session that was made with only a password.
 
 ### LoginSession
 
@@ -247,7 +249,7 @@ LOKDOWN_SOCIALAUTH_ENABLED_PROVIDERS = ["google", "github"]
 
 # Provider-specific options only — client id/secret live in admin SocialApp records.
 SOCIALACCOUNT_PROVIDERS = {
-    "github": {"VERIFIED_EMAIL": True},
+    "github": {},
 }
 ```
 

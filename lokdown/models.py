@@ -76,7 +76,7 @@ class LoginSession(models.Model):
     user_agent = models.TextField(blank=True)
 
     def __str__(self):
-        return f"Login session for {self.user.username} - {self.session_id[:20]}..."
+        return f"Login session for {self.user.username} - {self.session_id[:8]}…"
 
     class Meta:
         verbose_name = "Login Session"

@@ -7,6 +7,7 @@ from lokdown.helpers.backup_codes_helper import store_backup_codes
 from lokdown.helpers.passkey_helper import has_passkey_enabled
 from lokdown.helpers.totp_helper import has_totp_enabled
 from lokdown.models import LoginSession
+from lokdown.tests.conftest import sign_in_by_provider
 
 
 @pytest.fixture
@@ -91,13 +92,13 @@ class TestOAuthApiEndpoints:
 
     def test_oauth_callback_bridge_skips_totp_and_backup_codes(self, oauth_api_client, user_with_totp):
         assert has_totp_enabled(user_with_totp) is True
-        oauth_api_client.force_login(user_with_totp)
+        sign_in_by_provider(oauth_api_client, user_with_totp)
         response = oauth_api_client.post(reverse("lokdown:oauth_callback_bridge"))
         _assert_oauth_callback_issues_jwt(response, user_with_totp)
 
     def test_oauth_callback_bridge_skips_passkey(self, oauth_api_client, user_with_passkey):
         assert has_passkey_enabled(user_with_passkey) is True
-        oauth_api_client.force_login(user_with_passkey)
+        sign_in_by_provider(oauth_api_client, user_with_passkey)
         response = oauth_api_client.post(reverse("lokdown:oauth_callback_bridge"))
         _assert_oauth_callback_issues_jwt(response, user_with_passkey)
 
@@ -109,14 +110,14 @@ class TestOAuthApiEndpoints:
 
     @override_settings(ADMIN_2FA_REQUIRED=True)
     def test_oauth_callback_bridge_skips_staff_2fa_setup(self, oauth_api_client, staff_user):
-        oauth_api_client.force_login(staff_user)
+        sign_in_by_provider(oauth_api_client, staff_user)
         response = oauth_api_client.post(reverse("lokdown:oauth_callback_bridge"))
         _assert_oauth_callback_issues_jwt(response, staff_user)
 
     @override_settings(ADMIN_2FA_REQUIRED=True)
     def test_oauth_callback_bridge_skips_staff_totp_verify(self, oauth_api_client, staff_user_with_totp):
         assert has_totp_enabled(staff_user_with_totp) is True
-        oauth_api_client.force_login(staff_user_with_totp)
+        sign_in_by_provider(oauth_api_client, staff_user_with_totp)
         response = oauth_api_client.post(reverse("lokdown:oauth_callback_bridge"))
         _assert_oauth_callback_issues_jwt(response, staff_user_with_totp)
 
@@ -135,7 +136,7 @@ class TestOAuthApiEndpoints:
             user_handle=str(staff_user.id),
         )
         assert has_passkey_enabled(staff_user) is True
-        oauth_api_client.force_login(staff_user)
+        sign_in_by_provider(oauth_api_client, staff_user)
         response = oauth_api_client.post(reverse("lokdown:oauth_callback_bridge"))
         _assert_oauth_callback_issues_jwt(response, staff_user)
 
@@ -146,7 +147,7 @@ class TestOAuthApiEndpoints:
         _assert_oauth_callback_issues_jwt(response, staff_user)
 
     def test_oauth_callback_jwt_works_on_protected_endpoint(self, oauth_api_client, user_with_totp):
-        oauth_api_client.force_login(user_with_totp)
+        sign_in_by_provider(oauth_api_client, user_with_totp)
         response = oauth_api_client.post(reverse("lokdown:oauth_callback_bridge"))
         _assert_oauth_callback_issues_jwt(response, user_with_totp)
 

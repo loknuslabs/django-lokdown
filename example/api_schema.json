@@ -2,7 +2,7 @@
     "openapi": "3.0.3",
     "info": {
         "title": "Django Lokdown",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "contact": {
             "name": "Loknus Labs LLC",
             "email": "loknuslabs@gmail.com",
@@ -628,7 +628,7 @@
         "/api/auth/oauth/callback": {
             "post": {
                 "operationId": "auth_oauth_callback_create",
-                "description": "Primary SPA callback endpoint. Call after OAuth when the browser has a Django session cookie (`sessionid` on the API origin). Returns JSON only — JWT pair with `requires_2fa: false`. Social login does **not** require TOTP, backup codes, or passkey, including for staff when `ADMIN_2FA_REQUIRED` is True. Authenticates via Django **session cookie** (`sessionid`), not Bearer JWT. Requires **POST** with CSRF protection (`X-CSRFToken` header or `csrfmiddlewaretoken` body field). Same-origin SPAs can proxy `/accounts/*` and `/api/*` through Vite (e.g. `http://localhost:5173`) so the cookie is set on one host. Cross-origin SPAs need `fetch(..., { credentials: 'include' })` plus `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOW_CREDENTIALS`.",
+                "description": "Primary SPA callback endpoint. Call after OAuth when the browser has a Django session cookie (`sessionid` on the API origin). Returns JSON only — JWT pair with `requires_2fa: false`. Social login does **not** require TOTP, backup codes, or passkey, including for staff when `ADMIN_2FA_REQUIRED` is True. A session that was signed in with a password instead gets the same answer as `POST /api/auth/login`, with a pending `session_id` when a second factor is needed. Authenticates via Django **session cookie** (`sessionid`), not Bearer JWT. Requires **POST** with CSRF protection (`X-CSRFToken` header or `csrfmiddlewaretoken` body field). Same-origin SPAs can proxy `/accounts/*` and `/api/*` through Vite (e.g. `http://localhost:5173`) so the cookie is set on one host. Cross-origin SPAs need `fetch(..., { credentials: 'include' })` plus `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOW_CREDENTIALS`.",
                 "summary": "Complete OAuth login (session to JWT)",
                 "tags": [
                     "OAuth"

@@ -242,6 +242,9 @@ class TestAdminSessions:
         User.objects.create_superuser("root", "root@example.com", "rootpass123")
         client = Client(HTTP_USER_AGENT=CHROME)
         assert client.login(username="root", password="rootpass123")
+        session = client.session
+        session["lokdown_admin_second_factor"] = str(User.objects.get(username="root").pk)
+        session.save()
         return client
 
     @pytest.fixture

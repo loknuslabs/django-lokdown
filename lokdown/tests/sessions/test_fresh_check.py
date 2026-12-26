@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 from lokdown.helpers.auth_flow_helper import build_jwt_token_payload
 from lokdown.helpers.totp_helper import has_totp_enabled
 from lokdown.models import LoginSession, PasskeyCredential, UserSession
+from lokdown.tests.conftest import sign_in_to_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -165,7 +166,7 @@ class TestAdminAddingAnotherMethod:
     @pytest.fixture
     def staff_client(self, staff_user_with_totp):
         client = Client()
-        client.force_login(staff_user_with_totp)
+        sign_in_to_admin(client, staff_user_with_totp)
         return client
 
     def test_passkey_page_asks_for_existing_factor_once(self, staff_client, totp_secret):
@@ -187,7 +188,7 @@ class TestAdminAddingAnotherMethod:
             user=staff_user, credential_id="abc", public_key="x", rp_id="localhost", user_handle="1"
         )
         client = Client()
-        client.force_login(staff_user)
+        sign_in_to_admin(client, staff_user)
         setup = reverse("admin_current_user_totp_setup")
         assert client.get(setup).url == reverse("admin_current_user_confirm")
         assert client.post(setup, {"totp_code": "123456"}).url == reverse("admin_current_user_confirm")
@@ -195,7 +196,7 @@ class TestAdminAddingAnotherMethod:
 
     def test_first_method_needs_no_confirmation(self, staff_user):
         client = Client()
-        client.force_login(staff_user)
+        sign_in_to_admin(client, staff_user)
         assert client.get(reverse("admin_current_user_totp_setup")).status_code == 200
 
     @override_settings(TOTP_VERIFY_RATE_LIMIT="2/m")

@@ -19,6 +19,17 @@ class CustomSocialAccountAdapter(DefaultSocialAccountAdapter):
     def is_open_for_signup(self, request, sociallogin):
         return public_registration_enabled()
 
+    def is_email_verified(self, provider, email):
+        """
+        Only GitHub's own word counts for GitHub: it says for each address whether it is verified.
+
+        ``VERIFIED_EMAIL: True``, which lokdown's documentation used to recommend, calls every address verified. Anyone
+        can add someone else's address to a GitHub account, and would be signed in as that person.
+        """
+        if provider.id == "github":
+            return False
+        return super().is_email_verified(provider, email)
+
     def pre_social_login(self, request, sociallogin):
         super().pre_social_login(request, sociallogin)
         stash_usable_password(getattr(sociallogin, "user", None))

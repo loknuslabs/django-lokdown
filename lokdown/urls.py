@@ -21,6 +21,7 @@ from lokdown.admin_auth import (
     admin_current_user_passkey_setup,
     admin_current_user_totp_setup,
     admin_login_view,
+    guard_admin_site,
 )
 from lokdown.control import api_key_controller
 from lokdown.control import auth_controller
@@ -81,6 +82,7 @@ def _admin_2fa_urls():
 
 def _build_admin_include_urls():
     """URLs included at project ``admin/``."""
+    guard_admin_site()
     urls = []
     if getattr(settings, "ADMIN_2FA_REQUIRED", False):
         urls.extend(_admin_2fa_urls())

@@ -9,6 +9,5 @@ SOCIALAUTH_SUPPORTED_PROVIDERS = ["google", "github"]
 
 def build_socialaccount_providers() -> dict:
     """Non-credential provider options only — no APPS/APP entries."""
-    return {
-        "github": {"VERIFIED_EMAIL": True},
-    }
+    # Never VERIFIED_EMAIL for GitHub: it says itself which addresses are verified.
+    return {"github": {}}
