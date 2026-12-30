@@ -4,6 +4,9 @@ Sign in on a new device by approving it from a signed-in one.
 The new device holds a long secret and shows a short code. A signed-in user enters the code, which
 binds the request to them and reveals a number on the new device. Typing that number approves it,
 and the new device trades its secret for tokens, once.
+
+It also works the other way round. A signed-in session offers a code, usually as a QR code. The new
+device trades the code for a secret, the session allows it by name, and the rest is the same.
 """
 
 from __future__ import annotations
@@ -44,6 +47,16 @@ class StartedRequest:
     device_secret: str
     approval_url: str
     qr_code: str
+
+
+@dataclass
+class Offer:
+    approval: DeviceApprovalRequest
+    code: str
+
+
+def _hash_offer(code: str) -> str:
+    return hash_device_secret("device_offer_code", code)
 
 
 def _hash_code(code: str) -> str:
@@ -112,8 +125,69 @@ def _log(event: str, approval: DeviceApprovalRequest, user: User, request) -> No
 
 def get_claimed_request(user: User, request_id: Any) -> DeviceApprovalRequest | None:
     return DeviceApprovalRequest.objects.filter(
-        pk=request_id, user=user, status=Status.CLAIMED, expires_at__gt=timezone.now()
+        pk=request_id, user=user, status=Status.CLAIMED, offered_by=None, expires_at__gt=timezone.now()
     ).first()
+
+
+def offer_sign_in(session: UserSession) -> Offer:
+    """Start from the signed-in side. The code works once and says nothing about the account."""
+    # One open offer per session: closing the window and starting again leaves no working code behind.
+    DeviceApprovalRequest.objects.filter(offered_by=session, status__in=[Status.OFFERED, Status.CLAIMED]).update(
+        status=Status.DENIED
+    )
+    code = secrets.token_urlsafe(32)
+    approval = DeviceApprovalRequest.objects.create(
+        user=session.user,
+        offered_by=session,
+        status=Status.OFFERED,
+        code_hash=_hash_offer(code),
+        # Replaced by the real one once a device uses the code.
+        secret_hash=_hash_secret(secrets.token_urlsafe(32)),
+        expires_at=timezone.now() + timedelta(seconds=device_approval_timeout_seconds()),
+    )
+    return Offer(approval, code)
+
+
+def accept_offer(code: str, request) -> str | None:
+    """Called by the new device. Returns its secret, the first time only."""
+    device_secret = secrets.token_urlsafe(32)
+    accepted = DeviceApprovalRequest.objects.filter(
+        code_hash=_hash_offer(code), status=Status.OFFERED, expires_at__gt=timezone.now()
+    ).update(
+        status=Status.CLAIMED,
+        secret_hash=_hash_secret(device_secret),
+        expires_at=timezone.now() + timedelta(seconds=device_approval_timeout_seconds()),
+        **device_info(request),
+    )
+    return device_secret if accepted else None
+
+
+def get_offer(session: UserSession, request_id: Any) -> DeviceApprovalRequest | None:
+    return DeviceApprovalRequest.objects.filter(pk=request_id, offered_by=session).first()
+
+
+def offer_status(approval: DeviceApprovalRequest) -> str:
+    decided = approval.status in (Status.DENIED, Status.COLLECTED)
+    return "expired" if not decided and approval.expires_at <= timezone.now() else approval.status
+
+
+def allow_offer(approval: DeviceApprovalRequest, session: UserSession, request) -> bool:
+    if approval.expires_at <= timezone.now():
+        return False
+    approved = _decide(
+        approval, status=Status.APPROVED, approved_by=session, expires_at=timezone.now() + COLLECTION_WINDOW
+    )
+    if approved:
+        _log(SecurityEvent.Event.DEVICE_APPROVED, approval, session.user, request)
+    return approved
+
+
+def refuse_offer(approval: DeviceApprovalRequest, session: UserSession, request) -> None:
+    """Refuse the device, or take back a code that nothing has used yet."""
+    if DeviceApprovalRequest.objects.filter(pk=approval.pk, status=Status.OFFERED).update(status=Status.DENIED):
+        return
+    if _decide(approval, status=Status.DENIED):
+        _log(SecurityEvent.Event.DEVICE_DENIED, approval, session.user, request)
 
 
 def _decide(approval: DeviceApprovalRequest, **changes) -> bool:
@@ -168,7 +242,8 @@ def check_request(device_secret: str, request) -> dict[str, Any] | None:
     if approval.status == Status.PENDING:
         return {"status": "pending"}
     if approval.status == Status.CLAIMED:
-        return {"status": "claimed", "match_number": approval.match_number}
+        # A number is only compared when the new device started it.
+        return {"status": "claimed", **({"match_number": approval.match_number} if approval.match_number else {})}
 
     if not _may_sign_in(approval):
         DeviceApprovalRequest.objects.filter(pk=approval.pk).update(status=Status.DENIED)

@@ -18,7 +18,8 @@ from lokdown.helpers.session_settings_helper import (
     remember_device_cookie_secure,
     remember_device_days,
 )
-from lokdown.models import RememberedDevice
+from lokdown.helpers.user_session_helper import end_device_sessions
+from lokdown.models import RememberedDevice, UserSession
 
 DEVICE_TOKEN_HEADER = "X-Lokdown-Device"
 _HASH_PURPOSE = "remembered_device"
@@ -37,13 +38,18 @@ def _presented_token(request) -> str | None:
 
 
 def list_remembered_devices(user: User) -> list[RememberedDevice]:
-    """Devices that can still skip two-factor. Lowering the setting shortens existing devices too."""
+    """
+    Devices that can still skip two-factor. Lowering the setting shortens existing devices too.
+
+    Saved devices that sign in with a key are apart: see ``device_key_helper``.
+    """
     if not remember_device_available(user):
         return []
     now = timezone.now()
     return list(
         RememberedDevice.objects.filter(
             user=user,
+            signs_in=False,
             revoked_at__isnull=True,
             expires_at__gt=now,
             created_at__gt=now - timedelta(days=remember_device_days()),
@@ -78,10 +84,14 @@ def remember_device(user: User, request) -> tuple[RememberedDevice, str]:
     return device, token
 
 
-def forget_device(user: User, device_id: int) -> bool:
-    updated = RememberedDevice.objects.filter(pk=device_id, user=user, revoked_at__isnull=True).update(
-        revoked_at=timezone.now()
-    )
+def forget_device(user: User, device_id: int, *, keep_session: UserSession | None = None) -> bool:
+    """Forget a device. One that signs in with a key is signed out too, except for ``keep_session``."""
+    device = RememberedDevice.objects.filter(pk=device_id, user=user, revoked_at__isnull=True).first()
+    if device is None:
+        return False
+    updated = RememberedDevice.objects.filter(pk=device_id, revoked_at__isnull=True).update(revoked_at=timezone.now())
+    if device.signs_in:
+        end_device_sessions(device_id, keep=keep_session)
     return updated > 0
 
 

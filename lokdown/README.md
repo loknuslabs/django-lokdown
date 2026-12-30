@@ -180,6 +180,7 @@ LOKDOWN_PASSKEY_ENABLED = True     # WebAuthn passkey enrollment and login (no b
 LOKDOWN_API_KEYS_ENABLED = True    # User API key management and DRF authentication
 LOKDOWN_SOCIALAUTH_ENABLED = True  # OAuth / social account login (requires django-allauth)
 LOKDOWN_DEVICE_APPROVAL_ENABLED = True  # sign in on a new device by approving it from another
+LOKDOWN_DEVICE_KEY_ENABLED = True  # let a saved device sign in with its own key
 LOKDOWN_ALLOW_PUBLIC_REGISTRATION = True  # allow allauth email/OAuth signup (default False)
 ```
 
@@ -260,7 +261,10 @@ Clients send `Authorization: Api-Key lk_<prefix>.<secret>`. Key management endpo
 | `LOKDOWN_DEVICE_APPROVAL_URL` | — | Your approval page, opened by the QR code |
 | `LOKDOWN_DEVICE_APPROVAL_RATE_LIMIT` | `10/m` | Limit on creating and on entering codes |
 | `LOKDOWN_DEVICE_APPROVAL_REQUIRE_VERIFICATION` | `False` | Need a fresh check as well as the matching number |
-| `LOKDOWN_REMEMBER_DEVICE_DAYS` | `30` | Days a device may skip two-factor; `0` turns it off |
+| `LOKDOWN_REMEMBER_DEVICE_DAYS` | `30` | Days a device may skip two-factor, or a saved device may go unused; `0` turns both off |
+| `LOKDOWN_DEVICE_KEY_ENABLED` | `False` | Let a saved device sign in with its own key |
+| `LOKDOWN_DEVICE_KEY_ALLOW_STAFF` | `False` | Let staff do so while `ADMIN_2FA_REQUIRED` is on |
+| `LOKDOWN_DEVICE_KEY_RATE_LIMIT` | `10/m` | Limit on signing in with a key, by IP address |
 | `LOKDOWN_REMEMBER_DEVICE_COOKIE_NAME` | `lokdown_device` | Cookie name |
 | `LOKDOWN_REMEMBER_DEVICE_COOKIE_SAMESITE` | `Lax` | Use `None` when the web app is on another site |
 | `LOKDOWN_REMEMBER_DEVICE_COOKIE_SECURE` | `not DEBUG` | Send the cookie over HTTPS only |
@@ -448,6 +452,18 @@ Send `"remember_device": true` with the two-factor step. The next password sign-
 
 Browsers get an HTTP-only cookie. A web app on another origin must send credentials. Native apps send `"remember_device_transport": "body"`, keep the returned `device_token` in secure storage, and send it as `X-Lokdown-Device` when signing in.
 
+### Saved devices
+
+Off unless `LOKDOWN_DEVICE_KEY_ENABLED = True`. A saved device signs in with a key of its own, without the password or second factor. It suits native apps that can keep the key behind a face or fingerprint. The server can't check that they do, so only save devices from apps you trust.
+
+1. After any sign-in, the app calls `POST /api/auth/device-key` and keeps the returned `device_key`. More than 10 minutes after the sign-in this needs a fresh check (`POST auth/confirm`).
+2. Later, it sends the key to `POST /api/auth/device-key/sign-in`. The answer has tokens and the next `device_key`, which replaces the one that was sent.
+
+- **Old keys.** Each key works once, apart from a minute for a retry when the answer got lost. Using an older one means there is a copy: the device is cancelled and signed out, and a `device_key_reused` security event is written.
+- **How long.** `LOKDOWN_REMEMBER_DEVICE_DAYS`, counted from the last use.
+- **When it ends.** A password change, a two-factor reset, signing the device out from the session list, or `DELETE /api/auth/remembered-devices/<id>`. The list shows saved devices with `"signs_in": true`.
+- **Staff** can't use it while `ADMIN_2FA_REQUIRED` is on, unless `LOKDOWN_DEVICE_KEY_ALLOW_STAFF = True`. Django admin keeps its own sign-in either way.
+
 ### Device approval
 
 Off unless `LOKDOWN_DEVICE_APPROVAL_ENABLED = True`.
@@ -461,6 +477,17 @@ Off unless `LOKDOWN_DEVICE_APPROVAL_ENABLED = True`.
 Set `LOKDOWN_DEVICE_APPROVAL_URL` so a phone camera can open your approval page. The code is added as `?code=`, or put `{code}` where you want it.
 
 Matching numbers stops people being tricked into approving a stranger's device. It does not stop someone who already holds a stolen access token, because they see both screens. Set `LOKDOWN_DEVICE_APPROVAL_REQUIRE_VERIFICATION = True` to also ask for a two-factor code, or the password for users without two-factor.
+
+#### Starting from the signed-in device
+
+The same setting turns this on. A web page can show a QR code that a phone scans to sign in.
+
+1. The signed-in session calls `POST auth/device/offer` and shows the `code` as a QR code, with your server's address. With `LOKDOWN_DEVICE_APPROVAL_REQUIRE_VERIFICATION` this needs a fresh check first.
+2. The new device sends the code to `auth/device/offer/accept` and gets a `device_secret`. The code works once, and gives no access.
+3. The signed-in session checks `GET auth/device/offer/<id>`. Once it is `claimed`, show `device_name` and ask whether to allow it: `POST auth/device/offer/<id>/allow`, or `DELETE auth/device/offer/<id>` to refuse. Only the session that made the offer can do either.
+4. The new device gets its tokens from `auth/device/status`, once.
+
+Someone who photographs the code can use it first, so always show the name and let the person decide.
 
 ### Fresh check for security changes
 
@@ -896,6 +923,7 @@ Lokdown registers warnings when `DEBUG` is False (and for social auth when confi
 | `lokdown.W008` | `signed_cookies` sessions, so browser sign-ins cannot be revoked |
 | `lokdown.W009` | `UserSessionMiddleware` missing, so a browser can stay signed in after a password change |
 | `lokdown.W010` | `VERIFIED_EMAIL: True` for a provider while people are signed in by email address |
+| `lokdown.W011` | Saved devices are on, but `LOKDOWN_REMEMBER_DEVICE_DAYS` is `0`, so none can be saved |
 
 ```bash
 python manage.py check

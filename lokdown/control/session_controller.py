@@ -4,6 +4,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from lokdown.helpers.device_key_helper import list_saved_devices
 from lokdown.helpers.fresh_check_helper import session_required_response
 from lokdown.helpers.remember_device_helper import forget_device, list_remembered_devices
 from lokdown.helpers.user_session_helper import (
@@ -39,7 +40,7 @@ def list_sessions(request):
     payload = {
         "count": len(sessions),
         "sessions": sessions,
-        "remembered_devices": list_remembered_devices(request.user),
+        "remembered_devices": list_saved_devices(request.user) + list_remembered_devices(request.user),
     }
     context = {"current_session": get_current_session(request)}
     return Response(SessionListResponseSerializer(payload, context=context).data)
@@ -90,15 +91,19 @@ def revoke_other_sessions(request):
 
 @extend_schema(
     summary="Forget a remembered device",
-    description="The device stays signed in but needs two-factor at its next sign-in.",
+    description=(
+        "The device stays signed in but needs two-factor at its next sign-in. One that `signs_in` with a key "
+        "is signed out as well, unless it is the device making this request."
+    ),
     tags=["Sessions"],
     responses={200: MessageResponseSerializer, 403: ErrorCodeResponseSerializer, 404: ErrorResponseSerializer},
 )
 @api_view(["DELETE"])
 @permission_classes([IsAuthenticated])
 def forget_remembered_device(request, device_id: int):
-    if get_current_session(request) is None:
+    current = get_current_session(request)
+    if current is None:
         return session_required_response()
-    if not forget_device(request.user, device_id):
+    if not forget_device(request.user, device_id, keep_session=current):
         return _not_found("Remembered device")
     return Response(MessageResponseSerializer({"message": "Device forgotten"}).data)

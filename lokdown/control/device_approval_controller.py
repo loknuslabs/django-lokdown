@@ -9,11 +9,17 @@ from rest_framework.response import Response
 from lokdown.helpers.auth_flow_helper import staff_must_setup_2fa
 from lokdown.helpers.device_approval_helper import (
     STATUS_INTERVAL_SECONDS,
+    accept_offer,
+    allow_offer,
     approve_request,
     check_request,
     claim_request,
     deny_request,
     get_claimed_request,
+    get_offer,
+    offer_sign_in,
+    offer_status,
+    refuse_offer,
     start_request,
 )
 from lokdown.helpers.feature_settings_helper import feature_disabled_message
@@ -33,6 +39,10 @@ from lokdown.serializers import (
     DeviceApprovalStartResponseSerializer,
     DeviceApprovalStatusRequestSerializer,
     DeviceApprovalStatusResponseSerializer,
+    DeviceOfferAcceptRequestSerializer,
+    DeviceOfferAcceptResponseSerializer,
+    DeviceOfferDetailsResponseSerializer,
+    DeviceOfferResponseSerializer,
     ErrorCodeResponseSerializer,
     ErrorResponseSerializer,
     MessageResponseSerializer,
@@ -205,3 +215,136 @@ def deny(request, request_id):
     if approval is None or not deny_request(approval, request.user, request):
         return _error(NOT_FOUND, status.HTTP_404_NOT_FOUND)
     return Response(MessageResponseSerializer({"message": "Device denied"}).data)
+
+
+# ---------------------------------------------------------------------------
+# Started by the signed-in session
+# ---------------------------------------------------------------------------
+
+
+@extend_schema(
+    summary="Offer to sign in a new device",
+    description=(
+        "Called by a signed-in session. Show `code` as a QR code together with your server's address, then check "
+        "`auth/device/offer/{id}`. Takes back the session's previous offer."
+    ),
+    tags=["Device approval"],
+    request=None,
+    responses={201: DeviceOfferResponseSerializer, 403: ErrorCodeResponseSerializer, 429: ErrorResponseSerializer},
+)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@_feature_required
+def offer(request):
+    session = get_current_session(request)
+    if session is None:
+        return session_required_response()
+    if staff_must_setup_2fa(request.user):
+        return error_with_code("Set up two-factor before approving devices", "two_factor_setup_required")
+    rate_limited = check_device_approval_rate_limit(request, action="offer")
+    if rate_limited:
+        return rate_limited
+    if device_approval_requires_verification():
+        error_response = use_fresh_check(request)
+        if error_response:
+            return error_response
+    offered = offer_sign_in(session)
+    payload = {
+        "id": offered.approval.pk,
+        "code": offered.code,
+        "expires_in": device_approval_timeout_seconds(),
+        "interval": STATUS_INTERVAL_SECONDS,
+    }
+    return Response(DeviceOfferResponseSerializer(payload).data, status=status.HTTP_201_CREATED)
+
+
+@extend_schema(
+    summary="Accept an offer on the new device",
+    description="Trades the scanned code for a secret, once. Then check `auth/device/status` with it.",
+    tags=["Device approval"],
+    request=DeviceOfferAcceptRequestSerializer,
+    responses={
+        200: DeviceOfferAcceptResponseSerializer,
+        403: ErrorResponseSerializer,
+        404: ErrorResponseSerializer,
+        429: ErrorResponseSerializer,
+    },
+)
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@_feature_required
+def accept(request):
+    rate_limited = check_device_approval_rate_limit(request, action="accept")
+    if rate_limited:
+        return rate_limited
+    serializer = DeviceOfferAcceptRequestSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    device_secret = accept_offer(serializer.validated_data["code"], request)
+    if device_secret is None:
+        return _error(NOT_FOUND, status.HTTP_404_NOT_FOUND)
+    payload = {
+        "device_secret": device_secret,
+        "expires_in": device_approval_timeout_seconds(),
+        "interval": STATUS_INTERVAL_SECONDS,
+    }
+    return Response(DeviceOfferAcceptResponseSerializer(payload).data)
+
+
+@extend_schema(
+    methods=["GET"],
+    summary="Check an offer",
+    description="When `claimed`, show `device_name` and ask whether to allow it.",
+    tags=["Device approval"],
+    responses={
+        200: DeviceOfferDetailsResponseSerializer,
+        403: ErrorCodeResponseSerializer,
+        404: ErrorResponseSerializer,
+    },
+)
+@extend_schema(
+    methods=["DELETE"],
+    summary="Refuse the device, or take the offer back",
+    tags=["Device approval"],
+    responses={200: MessageResponseSerializer, 403: ErrorCodeResponseSerializer, 404: ErrorResponseSerializer},
+)
+@api_view(["GET", "DELETE"])
+@permission_classes([IsAuthenticated])
+@throttle_classes([])  # polled every few seconds, and only by the session that made the offer
+@_feature_required
+def offer_details(request, request_id):
+    session = get_current_session(request)
+    if session is None:
+        return session_required_response()
+    approval = get_offer(session, request_id)
+    if approval is None:
+        return _error(NOT_FOUND, status.HTTP_404_NOT_FOUND)
+    if request.method == "DELETE":
+        refuse_offer(approval, session, request)
+        return Response(MessageResponseSerializer({"message": "Device denied"}).data)
+    payload = {
+        "status": offer_status(approval),
+        "device_name": approval.device_name,
+        "ip_address": approval.ip_address,
+    }
+    return Response(DeviceOfferDetailsResponseSerializer(payload).data)
+
+
+@extend_schema(
+    summary="Allow the device that used the offer",
+    tags=["Device approval"],
+    request=None,
+    responses={200: MessageResponseSerializer, 403: ErrorCodeResponseSerializer, 404: ErrorResponseSerializer},
+)
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@_feature_required
+def allow(request, request_id):
+    session = get_current_session(request)
+    if session is None:
+        return session_required_response()
+    approval = get_offer(session, request_id)
+    if approval is None or not allow_offer(approval, session, request):
+        return _error(NOT_FOUND, status.HTTP_404_NOT_FOUND)
+    return Response(MessageResponseSerializer({"message": "Device approved"}).data)

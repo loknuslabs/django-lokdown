@@ -293,6 +293,14 @@ def revoke_session(user: User, session_id: uuid.UUID) -> bool:
     return session is not None and _revoke([session]) > 0
 
 
+def end_device_sessions(device_id: int, *, keep: UserSession | None = None) -> None:
+    """Sign out the sessions of one remembered device."""
+    sessions = UserSession.objects.filter(remembered_device_id=device_id, revoked_at__isnull=True)
+    if keep is not None:
+        sessions = sessions.exclude(pk=keep.pk)
+    _revoke(list(sessions), keep_device_id=device_id)
+
+
 def forget_remembered_devices(user: User, *, keep_id: int | None = None) -> None:
     devices = RememberedDevice.objects.filter(user=user, revoked_at__isnull=True)
     if keep_id is not None:
@@ -309,7 +317,12 @@ def revoke_all_sessions(user: User, *, keep: UserSession | None = None) -> int:
     """
     UserTokenCutoff.objects.update_or_create(user=user, defaults={"valid_after": timezone.now()})
     DeviceApprovalRequest.objects.filter(
-        user=user, status__in=[DeviceApprovalRequest.Status.CLAIMED, DeviceApprovalRequest.Status.APPROVED]
+        user=user,
+        status__in=[
+            DeviceApprovalRequest.Status.OFFERED,
+            DeviceApprovalRequest.Status.CLAIMED,
+            DeviceApprovalRequest.Status.APPROVED,
+        ],
     ).update(status=DeviceApprovalRequest.Status.DENIED)
     sessions = UserSession.objects.filter(user=user, revoked_at__isnull=True)
     if keep is not None:

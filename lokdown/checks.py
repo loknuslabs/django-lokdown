@@ -2,6 +2,7 @@ from django.conf import settings
 from django.core.checks import Warning, register
 
 from lokdown.helpers.feature_settings_helper import any_2fa_enrollment_enabled, socialauth_enabled
+from lokdown.helpers.session_settings_helper import device_key_enabled, remember_device_days
 from lokdown.helpers.webauthn_settings_helper import parse_webauthn_origins
 
 ADMIN_2FA_REQUIRED_CHECK_ID = "lokdown.W001"
@@ -14,6 +15,7 @@ SESSION_AUTHENTICATION_CHECK_ID = "lokdown.W007"
 SESSION_ENGINE_CHECK_ID = "lokdown.W008"
 SESSION_MIDDLEWARE_CHECK_ID = "lokdown.W009"
 UNVERIFIED_EMAIL_CHECK_ID = "lokdown.W010"
+DEVICE_KEY_DAYS_CHECK_ID = "lokdown.W011"
 
 
 @register()
@@ -197,5 +199,18 @@ def check_unverified_provider_emails(app_configs, **kwargs):
                 "effect any more with lokdown's adapter."
             ),
             id=UNVERIFIED_EMAIL_CHECK_ID,
+        )
+    ]
+
+
+@register()
+def check_device_key_days(app_configs, **kwargs):
+    if not device_key_enabled() or remember_device_days() > 0:
+        return []
+    return [
+        Warning(
+            "LOKDOWN_DEVICE_KEY_ENABLED is on, but LOKDOWN_REMEMBER_DEVICE_DAYS is 0, so no device can be saved.",
+            hint="Set LOKDOWN_REMEMBER_DEVICE_DAYS to the days a saved device may go unused, or turn device keys off.",
+            id=DEVICE_KEY_DAYS_CHECK_ID,
         )
     ]

@@ -1456,7 +1456,7 @@
         "/api/auth/remembered-devices/{device_id}": {
             "delete": {
                 "operationId": "auth_remembered_devices_destroy",
-                "description": "The device stays signed in but needs two-factor at its next sign-in.",
+                "description": "The device stays signed in but needs two-factor at its next sign-in. One that `signs_in` with a key is signed out as well, unless it is the device making this request.",
                 "summary": "Forget a remembered device",
                 "parameters": [
                     {
@@ -1861,6 +1861,444 @@
                         "description": ""
                     },
                     "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/auth/device/offer": {
+            "post": {
+                "operationId": "auth_device_offer_create",
+                "description": "Called by a signed-in session. Show `code` as a QR code together with your server's address, then check `auth/device/offer/{id}`. Takes back the session's previous offer.",
+                "summary": "Offer to sign in a new device",
+                "tags": [
+                    "Device approval"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "lokdownApiKeyAuth": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DeviceOfferResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorCodeResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "429": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/auth/device/offer/accept": {
+            "post": {
+                "operationId": "auth_device_offer_accept_create",
+                "description": "Trades the scanned code for a secret, once. Then check `auth/device/status` with it.",
+                "summary": "Accept an offer on the new device",
+                "tags": [
+                    "Device approval"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceOfferAcceptRequestRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceOfferAcceptRequestRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceOfferAcceptRequestRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DeviceOfferAcceptResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "429": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/auth/device/offer/{request_id}": {
+            "delete": {
+                "operationId": "auth_device_offer_destroy",
+                "summary": "Refuse the device, or take the offer back",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "request_id",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Device approval"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "lokdownApiKeyAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorCodeResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            },
+            "get": {
+                "operationId": "auth_device_offer_retrieve",
+                "description": "When `claimed`, show `device_name` and ask whether to allow it.",
+                "summary": "Check an offer",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "request_id",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Device approval"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "lokdownApiKeyAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DeviceOfferDetailsResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorCodeResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/auth/device/offer/{request_id}/allow": {
+            "post": {
+                "operationId": "auth_device_offer_allow_create",
+                "summary": "Allow the device that used the offer",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "request_id",
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Device approval"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "lokdownApiKeyAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorCodeResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/auth/device-key": {
+            "post": {
+                "operationId": "auth_device_key_create",
+                "description": "Gives the current session's device a key that signs it in without the password or second factor. Needs a sign-in from the last 10 minutes, or a fresh check (`POST auth/confirm`).",
+                "summary": "Save this device",
+                "tags": [
+                    "Saved devices"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceKeySaveRequestRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceKeySaveRequestRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceKeySaveRequestRequest"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "lokdownApiKeyAuth": []
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DeviceKeyResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorCodeResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/auth/device-key/sign-in": {
+            "post": {
+                "operationId": "auth_device_key_sign_in_create",
+                "description": "Returns tokens and the next key. The key that was sent stops working, apart from a minute for a retry when the answer did not arrive. Using an older key cancels the device and signs it out.",
+                "summary": "Sign in with a saved device's key",
+                "tags": [
+                    "Saved devices"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceKeySignInRequestRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceKeySignInRequestRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/DeviceKeySignInRequestRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/DeviceKeySignInResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "401": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorCodeResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorCodeResponse"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "429": {
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2433,7 +2871,7 @@
                 "type": "object",
                 "properties": {
                     "status": {
-                        "$ref": "#/components/schemas/StatusEnum"
+                        "$ref": "#/components/schemas/DeviceApprovalStatusResponseStatusEnum"
                     },
                     "match_number": {
                         "type": "string",
@@ -2452,6 +2890,188 @@
                 },
                 "required": [
                     "status"
+                ]
+            },
+            "DeviceApprovalStatusResponseStatusEnum": {
+                "enum": [
+                    "pending",
+                    "claimed",
+                    "approved",
+                    "denied",
+                    "expired"
+                ],
+                "type": "string",
+                "description": "* `pending` - pending\n* `claimed` - claimed\n* `approved` - approved\n* `denied` - denied\n* `expired` - expired"
+            },
+            "DeviceKeyResponse": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "description": "For `auth/remembered-devices/{id}`."
+                    },
+                    "device_key": {
+                        "type": "string",
+                        "description": "Keep behind the device's own lock. Not shown again."
+                    },
+                    "expires_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "required": [
+                    "device_key",
+                    "expires_at",
+                    "id"
+                ]
+            },
+            "DeviceKeySaveRequestRequest": {
+                "type": "object",
+                "properties": {
+                    "device_name": {
+                        "type": "string",
+                        "description": "Name shown in the session list. Defaults to browser and platform."
+                    }
+                }
+            },
+            "DeviceKeySignInRequestRequest": {
+                "type": "object",
+                "properties": {
+                    "device_key": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                    }
+                },
+                "required": [
+                    "device_key"
+                ]
+            },
+            "DeviceKeySignInResponse": {
+                "type": "object",
+                "properties": {
+                    "access_token": {
+                        "type": "string"
+                    },
+                    "refresh_token": {
+                        "type": "string"
+                    },
+                    "requires_2fa": {
+                        "type": "boolean"
+                    },
+                    "device_key": {
+                        "type": "string",
+                        "description": "Replaces the key that was sent. Save it before anything else."
+                    },
+                    "username": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "access_token",
+                    "device_key",
+                    "refresh_token",
+                    "requires_2fa",
+                    "username"
+                ]
+            },
+            "DeviceOfferAcceptRequestRequest": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                    },
+                    "device_name": {
+                        "type": "string",
+                        "description": "Name shown in the session list. Defaults to browser and platform."
+                    }
+                },
+                "required": [
+                    "code"
+                ]
+            },
+            "DeviceOfferAcceptResponse": {
+                "type": "object",
+                "properties": {
+                    "device_secret": {
+                        "type": "string",
+                        "description": "Keep on the new device, and send it to `auth/device/status`."
+                    },
+                    "expires_in": {
+                        "type": "integer",
+                        "description": "Seconds."
+                    },
+                    "interval": {
+                        "type": "integer",
+                        "description": "Seconds to wait between status checks."
+                    }
+                },
+                "required": [
+                    "device_secret",
+                    "expires_in",
+                    "interval"
+                ]
+            },
+            "DeviceOfferDetailsResponse": {
+                "type": "object",
+                "properties": {
+                    "status": {
+                        "$ref": "#/components/schemas/DeviceOfferDetailsResponseStatusEnum"
+                    },
+                    "device_name": {
+                        "type": "string",
+                        "description": "Empty until a device used the code."
+                    },
+                    "ip_address": {
+                        "type": "string",
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "device_name",
+                    "ip_address",
+                    "status"
+                ]
+            },
+            "DeviceOfferDetailsResponseStatusEnum": {
+                "enum": [
+                    "offered",
+                    "claimed",
+                    "approved",
+                    "collected",
+                    "denied",
+                    "expired"
+                ],
+                "type": "string",
+                "description": "* `offered` - offered\n* `claimed` - claimed\n* `approved` - approved\n* `collected` - collected\n* `denied` - denied\n* `expired` - expired"
+            },
+            "DeviceOfferResponse": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "code": {
+                        "type": "string",
+                        "description": "Works once. Show it as a QR code, with your server's address."
+                    },
+                    "expires_in": {
+                        "type": "integer",
+                        "description": "Seconds."
+                    },
+                    "interval": {
+                        "type": "integer",
+                        "description": "Seconds to wait between checks."
+                    }
+                },
+                "required": [
+                    "code",
+                    "expires_in",
+                    "id",
+                    "interval"
                 ]
             },
             "DisableTwoFAResponse": {
@@ -2828,6 +3448,10 @@
                         "type": "string",
                         "maxLength": 100
                     },
+                    "signs_in": {
+                        "type": "boolean",
+                        "description": "True: signs in with its own key. False: only skips two-factor at password sign-in."
+                    },
                     "ip_address": {
                         "type": "string",
                         "nullable": true
@@ -2992,17 +3616,6 @@
                     "refresh_token",
                     "requires_2fa"
                 ]
-            },
-            "StatusEnum": {
-                "enum": [
-                    "pending",
-                    "claimed",
-                    "approved",
-                    "denied",
-                    "expired"
-                ],
-                "type": "string",
-                "description": "* `pending` - pending\n* `claimed` - claimed\n* `approved` - approved\n* `denied` - denied\n* `expired` - expired"
             },
             "TOTPSetupResponse": {
                 "type": "object",
