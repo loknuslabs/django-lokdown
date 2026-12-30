@@ -13,6 +13,8 @@ concurrency:
 jobs:
   test:
     name: Test
+    # Pull requests run the tests in code-check.yaml, the check that is required to merge.
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
     steps:
