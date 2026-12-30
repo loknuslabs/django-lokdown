@@ -137,3 +137,13 @@ class TestSessionChecks:
         with override_settings(MIDDLEWARE=["django.contrib.auth.middleware.AuthenticationMiddleware"]):
             assert [w.id for w in check_session_middleware(None)] == ["lokdown.W009"]
         assert check_session_middleware(None) == []
+
+
+@override_settings(LOKDOWN_DEVICE_KEY_ENABLED=True)
+def test_device_keys_need_days():
+    from lokdown.checks import check_device_key_days
+
+    with override_settings(LOKDOWN_REMEMBER_DEVICE_DAYS=0):
+        assert [warning.id for warning in check_device_key_days(None)] == ["lokdown.W011"]
+    with override_settings(LOKDOWN_REMEMBER_DEVICE_DAYS=30):
+        assert check_device_key_days(None) == []

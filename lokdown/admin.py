@@ -35,9 +35,11 @@ _NEVER_FILTER_BY = {
     "code_hash",
     "codes",
     "django_session_key",
+    "key_family_hash",
     "key_hash",
     "match_number",
     "pending_totp_secret",
+    "previous_key_hash",
     "secret_hash",
     "session_id",
     "token_hash",
@@ -476,10 +478,19 @@ class UserSessionAdmin(UndeletableAdmin):
 
 @admin.register(RememberedDevice)
 class RememberedDeviceAdmin(ReadOnlyAdmin):
-    list_display = ("user", "device_name", "ip_address", "created_at", "last_used_at", "expires_at", "revoked_at")
-    list_filter = (RecentActivityFilter, "revoked_at")
+    list_display = (
+        "user",
+        "device_name",
+        "signs_in",
+        "ip_address",
+        "created_at",
+        "last_used_at",
+        "expires_at",
+        "revoked_at",
+    )
+    list_filter = ("signs_in", RecentActivityFilter, "revoked_at")
     search_fields = ("user__username", "user__email", "device_name", "ip_address")
-    exclude = ("token_hash",)
+    exclude = ("token_hash", "key_family_hash", "previous_key_hash")
     actions = ["forget_selected_devices"]
 
     @admin.action(description="Forget selected devices", permissions=["act_on"])

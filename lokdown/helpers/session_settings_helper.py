@@ -50,6 +50,16 @@ def remember_device_days() -> int:
     return max(0, int(getattr(settings, "LOKDOWN_REMEMBER_DEVICE_DAYS", 30)))
 
 
+def device_key_enabled() -> bool:
+    """Let a saved device sign in with its own key instead of the password and second factor."""
+    return bool(getattr(settings, "LOKDOWN_DEVICE_KEY_ENABLED", False))
+
+
+def device_key_allows_staff() -> bool:
+    """Let staff use a device key while ``ADMIN_2FA_REQUIRED`` is on. Django admin still asks for two-factor."""
+    return bool(getattr(settings, "LOKDOWN_DEVICE_KEY_ALLOW_STAFF", False))
+
+
 def remember_device_cookie_name() -> str:
     return getattr(settings, "LOKDOWN_REMEMBER_DEVICE_COOKIE_NAME", "lokdown_device")
 

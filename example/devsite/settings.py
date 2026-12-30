@@ -5,7 +5,7 @@ from django.core.management.utils import get_random_secret_key
 import os
 from datetime import timedelta
 
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 
 # example/ directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -217,6 +217,7 @@ LOKDOWN_PASSKEY_ENABLED = os.environ.get("LOKDOWN_PASSKEY_ENABLED", "true").lowe
 LOKDOWN_SOCIALAUTH_ENABLED = os.environ.get("LOKDOWN_SOCIALAUTH_ENABLED", "true").lower() == "true"
 LOKDOWN_API_KEYS_ENABLED = os.environ.get("LOKDOWN_API_KEYS_ENABLED", "true").lower() == "true"
 LOKDOWN_DEVICE_APPROVAL_ENABLED = os.environ.get("LOKDOWN_DEVICE_APPROVAL_ENABLED", "true").lower() == "true"
+LOKDOWN_DEVICE_KEY_ENABLED = os.environ.get("LOKDOWN_DEVICE_KEY_ENABLED", "true").lower() == "true"
 LOKDOWN_DEVICE_APPROVAL_URL = os.environ.get("LOKDOWN_DEVICE_APPROVAL_URL", "")
 LOKDOWN_REMEMBER_DEVICE_DAYS = int(os.environ.get("LOKDOWN_REMEMBER_DEVICE_DAYS", "30"))
 LOKDOWN_API_KEY_MAX_LIFESPAN_DAYS = int(os.environ.get("LOKDOWN_API_KEY_MAX_LIFESPAN_DAYS", "365"))

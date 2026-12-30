@@ -124,10 +124,19 @@ class FailedBackupCodeAttempt(models.Model):
 
 
 class RememberedDevice(models.Model):
-    """A device that may skip the two-factor step at password sign-in. Only a hash of its token is stored."""
+    """
+    A device that may skip the two-factor step at password sign-in, or, with ``signs_in``, sign in with
+    its own key and nothing else. Only hashes are stored.
+    """
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="remembered_devices")
     token_hash = models.CharField(max_length=64, unique=True)
+    signs_in = models.BooleanField(default=False)
+    # The part of a device key that stays the same. Whoever knows it holds, or once held, the key.
+    key_family_hash = models.CharField(max_length=64, null=True, blank=True, unique=True)  # noqa: DJ001
+    # The key before this one, accepted briefly in case the answer with the new one never arrived.
+    previous_key_hash = models.CharField(max_length=64, blank=True, default="")
+    key_changed_at = models.DateTimeField(null=True, blank=True)
     device_name = models.CharField(max_length=100, blank=True)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
     user_agent = models.TextField(blank=True)
@@ -205,6 +214,7 @@ class DeviceApprovalRequest(models.Model):
     """A new device waiting to be approved from a signed-in one. Code and secret are stored only as hashes."""
 
     class Status(models.TextChoices):
+        OFFERED = "offered", "Waiting for the new device"
         PENDING = "pending", "Waiting for a signed-in device"
         CLAIMED = "claimed", "Waiting for approval"
         APPROVED = "approved", "Approved"
@@ -220,6 +230,8 @@ class DeviceApprovalRequest(models.Model):
         User, on_delete=models.CASCADE, null=True, blank=True, related_name="device_approval_requests"
     )
     approved_by = models.ForeignKey(UserSession, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    # Set when a signed-in session started it by showing a code. Only that session can allow it.
+    offered_by = models.ForeignKey(UserSession, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
     match_number = models.CharField(max_length=2, blank=True)
     device_name = models.CharField(max_length=100, blank=True)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
@@ -237,12 +249,14 @@ class DeviceApprovalRequest(models.Model):
 
 
 class SecurityEvent(models.Model):
-    """Audit log of device approval decisions."""
+    """Audit log of device approval decisions and saved devices."""
 
     class Event(models.TextChoices):
         DEVICE_APPROVED = "device_approved", "Device approved"
         DEVICE_DENIED = "device_denied", "Device denied"
         DEVICE_NUMBER_MISMATCH = "device_number_mismatch", "Device denied: wrong number"
+        DEVICE_KEY_SAVED = "device_key_saved", "Device saved: it can sign in with its own key"
+        DEVICE_KEY_REUSED = "device_key_reused", "Saved device cancelled: an old key was used"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="security_events")
     event = models.CharField(max_length=40, choices=Event.choices)

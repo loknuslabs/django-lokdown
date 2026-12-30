@@ -28,6 +28,7 @@ from lokdown.control import auth_controller
 from lokdown.control import socialauth_controller
 from lokdown.control import backup_code_controller
 from lokdown.control import device_approval_controller
+from lokdown.control import device_key_controller
 from lokdown.control import fresh_check_controller
 from lokdown.control import passkey_controller
 from lokdown.control import token_controller
@@ -235,6 +236,12 @@ urlpatterns = [
         name="device_approval_approve",
     ),
     path("auth/device/<uuid:request_id>/deny", device_approval_controller.deny, name="device_approval_deny"),
+    path("auth/device/offer", device_approval_controller.offer, name="device_offer"),
+    path("auth/device/offer/accept", device_approval_controller.accept, name="device_offer_accept"),
+    path("auth/device/offer/<uuid:request_id>", device_approval_controller.offer_details, name="device_offer_details"),
+    path("auth/device/offer/<uuid:request_id>/allow", device_approval_controller.allow, name="device_offer_allow"),
+    path("auth/device-key", device_key_controller.save, name="device_key_save"),
+    path("auth/device-key/sign-in", device_key_controller.sign_in, name="device_key_sign_in"),
     path("auth/api-keys", api_key_controller.manage_api_keys, name="manage_api_keys"),
     path("auth/api-keys/<int:key_id>", api_key_controller.revoke_api_key, name="revoke_api_key"),
 ]

@@ -65,6 +65,14 @@ def check_device_approval_rate_limit(request, *, action: str) -> Response | None
     return None
 
 
+def check_device_key_rate_limit(request) -> Response | None:
+    """Rate limit signing in with a device key, by IP."""
+    rate = getattr(settings, "LOKDOWN_DEVICE_KEY_RATE_LIMIT", "10/m")
+    if is_ratelimited(request, group="device_key_sign_in", key="ip", rate=rate, method="POST", increment=True):
+        return auth_rate_limit_response()
+    return None
+
+
 def check_login_init_rate_limit(request, username: str) -> Response | None:
     return check_dual_auth_rate_limit(
         request,
