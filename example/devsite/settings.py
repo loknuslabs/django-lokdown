@@ -5,7 +5,7 @@ from django.core.management.utils import get_random_secret_key
 import os
 from datetime import timedelta
 
-VERSION = "2.0.1"
+VERSION = "2.1.0"
 
 # example/ directory
 BASE_DIR = Path(__file__).resolve().parent.parent
